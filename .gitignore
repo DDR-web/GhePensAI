@@ -1,0 +1,30 @@
+# Python & Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+
+# GhePensAI Local Data, Caches & Models
+cache/
+output/
+.tmp/
+.env
+.env.*
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/.vite/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
