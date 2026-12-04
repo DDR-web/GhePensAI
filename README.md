@@ -1,10 +1,33 @@
-# GhePensAI Studio (`v0.3.0-beta`)
+<div align="center">
 
-> **Suite AI 100% locale e open-source per musicisti e band:** trasforma qualsiasi file audio (studio, live o registrazione da sala prove) in un canzoniere interattivo con accordi sincronizzati sulla sillaba esatta — zero cloud, zero API key, massima privacy.
+<img src="assets/logo.svg" width="112" height="112" alt="GhePensAI Studio Logo" />
 
-![Version](https://img.shields.io/badge/version-v0.3.0--beta-FFD300?style=flat-square)
-![License](https://img.shields.io/badge/license-MIT-emerald?style=flat-square)
-![Local AI](https://img.shields.io/badge/100%25%20Local-ROCm%20%7C%20CUDA%20%7C%20MPS%20%7C%20CPU-blue?style=flat-square)
+# GhePensAI Studio
+
+**Suite AI 100% locale e open-source per trasformare qualsiasi audio in un canzoniere interattivo con accordi sincronizzati sulla sillaba esatta.**
+
+Un'applicazione studio costruita con **Python**, **FastAPI** e **React + TypeScript** per **Linux**, **Windows** e **macOS** — zero cloud, zero API key, piena accelerazione **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS** e **CPU**.
+
+[![Pre-Release](https://img.shields.io/github/v/release/DDR-web/GhePensAI?include_prereleases&color=FFD300&style=flat-square)](https://github.com/DDR-web/GhePensAI/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
+[![Stack: FastAPI + React](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura)
+[![100% Local AI](https://img.shields.io/badge/100%25%20Local-ROCm%20%7C%20CUDA%20%7C%20MPS%20%7C%20CPU-3B82F6?style=flat-square)](#installazione-rapida)
+
+<br>
+
+<img src="assets/screenshot.png" alt="GhePensAI Studio — Canzoniere AI con diagrammi accordi, rilevamento struttura e player sincronizzato" width="860" />
+
+</div>
+
+---
+
+## Demo
+
+<p align="center">
+  <strong>Interfaccia interattiva in azione (Canzoniere AI, player sincronizzato &amp; strumenti live)</strong><br><br>
+  <img src="assets/demo.gif" alt="GhePensAI Studio Demo" width="860" /><br>
+  <sub><a href="assets/demo.webm">Scarica / apri il video originale in alta risoluzione (.webm)</a></sub>
+</p>
 
 ---
 
@@ -20,33 +43,29 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 
 ---
 
-## Funzionalità Attive in `v0.3.0-beta` (Fase 1 — Canzoniere AI)
+## Funzionalità (`v0.3.0-beta` — Fase 1)
 
-### Pipeline AI 100% Locale
-- **Separazione Vocale SOTA (1 passaggio):** `Mel-Band RoFormer` (Tier *Studio*) / `Kim_Vocal_2.onnx` (Tier *Portable*) con fallback `HTDemucs`.
-- **Riconoscimento Accordi Neurale (170 accordi):** Transformer bi-direzionale `BTC` (`puar-playground/btc-chord`) con decodifica Viterbi Beat-Synchronized, candidati **Top-3** neurali, bassi slash (`C/E`) e rilevamento beat/downbeat via `Beat This!`.
-- **Trascrizione Cantato Multilingua & Forced Alignment:** `Qwen3-ASR-1.7B` (*Studio*) / `Qwen3-ASR-0.6B` (*Portable*) + `Qwen3-ForcedAligner-0.6B` con **auto-rilevamento reale della lingua** (italiano, inglese, spagnolo, francese, tedesco, giapponese, ecc.), chunking automatico sui silenzi (per brani lunghi e registrazioni da sala prove) e vocal RMS gate adattivo.
-- **Analisi Strutturale:** rilevamento automatico di `Intro`, `Strofa`, `Ritornello`, `Assolo`, `Strumentale` e `Outro`.
-- **Hardware Auto-Tier:** rileva automaticamente GPU AMD ROCm, NVIDIA CUDA, Apple Silicon MPS, Windows DirectML o CPU e seleziona il tier ottimale (`STUDIO` ≥ 12 GB VRAM vs `PORTABLE`).
-
-### Interfaccia Web Locale (React + FastAPI)
-- **Canzoniere interattivo in stile *Accordi e Spartiti*:** accordi posizionati sopra la sillaba esatta con font monospazio e tema Chiaro (Stampa) / Scuro (Palco).
-- **Popover Accordi Interattivo:** clicca qualsiasi accordo per scegliere al volo tra i **Top-3 candidati IA**, digitarne uno personalizzato o spostarlo sulla sillaba adiacente (`◀` / `▶`).
-- **Strumenti per Musicisti in Tempo Reale:**
-  - Notazione `C D E` ⇄ `Do Re Mi`
-  - Modalità accordi **Completi** (`7`, `maj7`, `sus4`, slash) ⇄ **Semplificati** (triadi)
-  - **Traspositore** `-12 … +12` semitoni e **Capotasto Intelligente** (suggerimento tasto ottimale per accordi aperti)
-  - **Diagrammi SVG** per Chitarra e Pianoforte al passaggio del mouse
-  - **Player Audio Sincronizzato** con switch istantaneo `Mix` / `Voce` / `Base`, karaoke parola-per-parola e **Autoscroll** a velocità regolabile
-- **Esportazione & Scalette:** export in **PDF**, **Markdown (`.md`)** e **ChordPro (`.cho`)** (con trasposizione e notazione correnti) + **Compilatore Scaletta PDF** multi-brano per concerti.
+| Categoria | Capacità |
+| --- | --- |
+| **Separazione Vocale SOTA** | Separazione 2-stem in singolo passaggio con **Mel-Band RoFormer** (Tier *Studio*) o **Kim_Vocal_2.onnx** (Tier *Portable*), con fallback automatico su `HTDemucs`. |
+| **Riconoscimento Accordi Neurale** | Transformer bi-direzionale **BTC** (170 accordi) con decodifica Viterbi Beat-Synchronized, candidati **Top-3** neurali, bassi slash (`C/E`) e beat/downbeat tracking via **Beat This!**. |
+| **ASR Cantato Multilingua** | **Qwen3-ASR-1.7B** (*Studio*) / **0.6B** (*Portable*) + **Qwen3-ForcedAligner-0.6B** con auto-rilevamento reale della lingua, chunking sui silenzi (ideale per registrazioni da sala prove) e vocal RMS gate adattivo. |
+| **Analisi Strutturale** | Riconoscimento automatico di **Intro**, **Strofa**, **Ritornello**, **Ponte**, **Assolo**, **Strumentale** e **Outro**, anche su transizioni continue senza pause lunghe. |
+| **Canzoniere Interattivo** | Layout monospazio in stile *Accordi e Spartiti* con popover accordi (**Top-3 IA**, modifica manuale e spostamento sillabico `◀` / `▶`), tema **Scuro (Palco)** / **Chiaro (Stampa)** e diagrammi SVG per **Chitarra** e **Pianoforte**. |
+| **Strumenti Live & Player** | Switch istantaneo `C D E` ⇄ `Do Re Mi`, accordi **Completi** ⇄ **Semplificati**, traspositore `-12 … +12` semitoni, **Capotasto Intelligente**, **Autoscroll** e player sincronizzato con toggle `Mix` / `Voce AI` / `Base AI`. |
+| **Export & Scalette PDF** | Esportazione in **PDF**, **Markdown (`.md`)** e **ChordPro (`.cho`)** (con trasposizione e notazione correnti) + **Compilatore Scaletta PDF** multi-brano per concerti. |
+| **Hardware Auto-Tier** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** e seleziona il tier ottimale (`STUDIO` ≥ 12 GB VRAM vs `PORTABLE`). |
 
 ---
 
-## Performance Reali (Testate su Hardware Locale)
+## Performance Reali
 
-Test eseguiti su **AMD Radeon RX 7800 XT (16 GB VRAM, ROCm)** + Ryzen 5 7600 (Tier `STUDIO`):
-- **Brano studio italiano (3 min):** ~**61 secondi** (RTF `0.34x`)
-- **Registrazione sala prove live (5 min):** ~**150 secondi** (RTF `0.50x`)
+Test eseguiti in locale su **AMD Radeon RX 7800 XT (16 GB VRAM, ROCm)** + Ryzen 5 7600 (Tier `STUDIO`):
+
+| Tipo di Audio | Durata Brano | Tempo Elaborazione | Velocità (RTF) |
+| :--- | :---: | :---: | :---: |
+| **Brano Studio Italiano** | `~3:00` | **~61 s** | `0.34x` |
+| **Registrazione Sala Prove Live** | `~5:00` | **~150 s** | `0.50x` |
 
 ---
 
@@ -59,6 +78,7 @@ Test eseguiti su **AMD Radeon RX 7800 XT (16 GB VRAM, ROCm)** + Ryzen 5 7600 (Ti
 - *(Opzionale, solo per modificare il frontend)* **Node.js 20+**
 
 ### 1. Clona il repository e crea l'ambiente virtuale
+
 ```bash
 git clone https://github.com/DDR-web/GhePensAI.git
 cd GhePensAI
@@ -67,29 +87,38 @@ source .venv/bin/activate
 ```
 
 ### 2. Installa PyTorch per la tua GPU + GhePensAI
+
 Installa prima la build di PyTorch corretta dal sito [pytorch.org](https://pytorch.org/get-started/locally/) (CUDA, ROCm o CPU), poi installa il pacchetto:
+
 ```bash
 pip install -e .
 ```
+
 *(Su Windows è disponibile anche lo script `install.ps1`.)*
 
 ### 3. Avvia GhePensAI Studio
+
 **Linux / macOS:**
+
 ```bash
 ./run_studio.sh
 ```
+
 **Windows (PowerShell):**
+
 ```powershell
 .\run_studio.ps1
 ```
+
 **Oppure da CLI:**
+
 ```bash
-ghepensai studio          # Avvia l'app web locale su http://127.0.0.1:8765
-ghepensai check           # Verifica dipendenze, GPU, Tier e cache modelli
+ghepensai studio           # Avvia l'app web locale su http://127.0.0.1:8765
+ghepensai check            # Verifica dipendenze, GPU, Tier e cache modelli
 ghepensai process song.mp3 # Genera il canzoniere direttamente da terminale
 ```
 
-> Al primo utilizzo di un modello AI, GhePensAI scarica automaticamente i pesi nella cartella locale `cache/models/` (puoi anche gestirli dalla sezione **Gestione Modelli** nell'interfaccia). Una volta scaricati, tutto gira **100% offline**.
+> Al primo utilizzo di un modello AI, GhePensAI scarica automaticamente i pesi nella cartella locale `cache/models/` (gestibili anche dal pannello **Modelli AI** nell'interfaccia). Una volta scaricati, l'intera suite gira **100% offline**.
 
 ---
 
@@ -97,6 +126,7 @@ ghepensai process song.mp3 # Genera il canzoniere direttamente da terminale
 
 ```text
 GhePensAI/
+├── assets/                  # Logo, screenshot e demo
 ├── ghepensai/
 │   ├── hardware.py          # Rilevamento GPU multi-backend & Auto-Tier (STUDIO / PORTABLE)
 │   ├── model_manager.py     # Registro & cache locale modelli AI
