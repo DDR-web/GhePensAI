@@ -564,7 +564,8 @@ class WhisperTranscriber:
             loop_found = False
             # Controlla pattern di lunghezza k = 1, 2, 3, 4 parole
             for k in (2, 3, 4, 1):
-                if i + k * (max_consecutive_repeats + 1) > n:
+                min_reps_needed = 3 if k == 1 else (max_consecutive_repeats + 1)
+                if i + k * min_reps_needed > n:
                     continue
                 pattern = tuple(w.text.lower().strip(".,!?") for w in words[i : i + k])
                 # Evita di filtrare singoli monosillabi brevi in test sintetici se k==1
@@ -587,6 +588,18 @@ class WhisperTranscriber:
                     i = pos
                     loop_found = True
                     break
+                # Caso particolare: stessa parola ripetuta >= 3 volte di seguito con
+                # pause lunghe (> 2.5s) tra una e l'altra (classica allucinazione su fade-out/outro)
+                if k == 1 and reps >= 3:
+                    gaps = [
+                        words[i + r].start_time - words[i + r - 1].end_time
+                        for r in range(1, reps)
+                    ]
+                    if all(g >= 2.2 for g in gaps):
+                        removed += reps
+                        i = pos
+                        loop_found = True
+                        break
             if not loop_found:
                 kept.append(words[i])
                 i += 1

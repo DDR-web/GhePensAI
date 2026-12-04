@@ -1,8 +1,10 @@
 export type NotationMode = 'en' | 'it';
 export type VocabMode = 'full' | 'simplified';
 export type PerformanceTier = 'studio' | 'portable';
-export type StudioTab = 'songbook' | 'mixer' | 'scores';
+export type StudioTab = 'mixer' | 'songbook' | 'scores';
 export type AudioStemSource = 'original' | 'vocals' | 'instrumental';
+export type MixerStemName = 'vocals' | 'guitar' | 'bass' | 'drums' | 'piano' | 'other';
+export type MixerAudioFormat = 'mp3' | 'wav' | 'flac';
 
 export interface SystemInfo {
   app_name: string;
@@ -32,7 +34,7 @@ export interface ModelItem {
 
 export interface JobStatus {
   job_id: string;
-  kind: 'analyze' | 'model_download';
+  kind: 'analyze' | 'model_download' | 'mixer_separate' | 'mixer_dereverb';
   status: 'queued' | 'running' | 'completed' | 'failed';
   phase: string;
   progress: number;
@@ -40,6 +42,7 @@ export interface JobStatus {
   elapsed_sec: number;
   logs: string[];
   project_id?: string | null;
+  session_id?: string | null;
   model_id?: string | null;
   error?: string | null;
 }
@@ -141,4 +144,63 @@ export interface SongProject {
   };
   song_sheet: SongSheet;
   capo_suggestion?: CapoSuggestion;
+}
+
+// ---------------------------------------------------------------------------
+// FASE 2 (Step 1 Utente) — Sala Prove Mini-Mixer
+// ---------------------------------------------------------------------------
+
+export interface StemChannelState {
+  stem_name: string;
+  volume_db: number;
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+  warmth: number;
+  punch: number;
+  space: number;
+  dereverb: boolean;
+}
+
+export interface MixerState {
+  preset: string;
+  target_lufs: number;
+  room_cleanup: boolean;
+  master_gain_db: number;
+  channels: Record<string, StemChannelState>;
+}
+
+export interface MixerPreset {
+  id: string;
+  name: string;
+  description: string;
+  state: MixerState;
+}
+
+export interface MixerSessionSummary {
+  session_id: string;
+  title: string;
+  created_at: string;
+  duration_seconds: number;
+  tier_used: string;
+  separation_engine: string;
+  stems_count: number;
+  has_dereverb: boolean;
+  preset: string;
+  linked_project_id?: string | null;
+}
+
+export interface MixerSession {
+  session_id: string;
+  title: string;
+  created_at: string;
+  source_audio: string;
+  duration_seconds: number;
+  sample_rate: number;
+  tier_used: string;
+  separation_engine: string;
+  stems: Record<string, string>;
+  dereverbed_stems: Record<string, string>;
+  mixer_state: MixerState;
+  linked_project_id?: string | null;
 }

@@ -29,8 +29,9 @@ import type {
 } from './types';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { LyricsEditorModal } from './components/LyricsEditorModal';
+import { MixerConsole } from './components/MixerConsole';
 import { ModelManagerModal } from './components/ModelManagerModal';
-import { MixerRoadmapPreview, ScoresRoadmapPreview } from './components/RoadmapPreviews';
+import { ScoresRoadmapPreview } from './components/RoadmapPreviews';
 import { SetlistModal } from './components/SetlistModal';
 import { SongbookCanvas } from './components/SongbookCanvas';
 
@@ -57,10 +58,11 @@ const PIPELINE_STEPS = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<StudioTab>('songbook');
+  const [activeTab, setActiveTab] = useState<StudioTab>('mixer');
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<SongProject | null>(null);
+  const [mixerHandoff, setMixerHandoff] = useState<{ sessionId?: string | null; jobId?: string | null }>({});
 
   // Analysis form state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -221,6 +223,32 @@ export default function App() {
     await loadProjects();
   };
 
+  const handleOpenInMixer = async (pid: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const res = await api.openProjectInMixer(pid, false);
+      setMixerHandoff({ sessionId: res.session_id, jobId: res.job_id });
+      setActiveTab('mixer');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Errore apertura nel Mixer');
+    }
+  };
+
+  const handleJobStartedFromMixer = useCallback((jobId: string, projectId: string) => {
+    setActiveJob({
+      job_id: jobId,
+      kind: 'analyze',
+      status: 'queued',
+      phase: 'init',
+      progress: 0.04,
+      message: 'Mix pulito ricevuto! Avvio generazione Canzoniere AI...',
+      elapsed_sec: 0,
+      logs: [],
+      project_id: projectId,
+    });
+    setActiveTab('songbook');
+  }, []);
+
   const isJobRunning = activeJob !== null && (activeJob.status === 'queued' || activeJob.status === 'running');
   const currentStepIndex = activeJob
     ? PIPELINE_STEPS.findIndex((s) => s.key === activeJob.phase)
@@ -253,18 +281,18 @@ export default function App() {
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
-              100% Locale · Mel-Band RoFormer · Neural BTC 170+ · Qwen3-ASR
+              100% Locale · BS/Mel-Band RoFormer · Pedalboard DSP · Neural BTC 170+ · Qwen3-ASR
             </p>
           </div>
         </div>
 
-        {/* 3 Main Studio Tabs */}
+        {/* 3 Main Studio Tabs (Ordine utente: 1. Sala Prove Mixer -> 2. Canzoniere AI -> 3. Spartiti & Tab) */}
         <nav className="flex items-center rounded-xl border border-zinc-800 bg-[#111111] p-1 text-xs font-bold">
           {(
             [
-              { id: 'songbook', label: 'Canzoniere AI', icon: Music2, badge: null },
-              { id: 'mixer', label: 'Sala Prove Mixer', icon: Sliders, badge: 'Fase 2' },
-              { id: 'scores', label: 'Spartiti & Tab', icon: FileMusic, badge: 'Fase 3' },
+              { id: 'mixer', label: '1. Sala Prove Mixer', icon: Sliders, badge: null },
+              { id: 'songbook', label: '2. Canzoniere AI', icon: Music2, badge: null },
+              { id: 'scores', label: '3. Spartiti & Tab', icon: FileMusic, badge: 'Prossimamente' },
             ] as const
           ).map(({ id, label, icon: Icon, badge }) => (
             <button
@@ -331,8 +359,14 @@ export default function App() {
       {/* MAIN STUDIO WORKSPACE */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {activeTab === 'mixer' ? (
-          <div className="flex-1">
-            <MixerRoadmapPreview />
+          <div className="min-h-0 flex-1">
+            <MixerConsole
+              sysInfo={sysInfo}
+              songbookProjects={projects}
+              externalSessionId={mixerHandoff.sessionId}
+              externalJobId={mixerHandoff.jobId}
+              onJobStartedInSongbook={handleJobStartedFromMixer}
+            />
           </div>
         ) : activeTab === 'scores' ? (
           <div className="flex-1">
@@ -593,13 +627,22 @@ export default function App() {
                                 {p.estimated_key} · {Math.round(p.bpm)} BPM · {p.language.toUpperCase()}
                               </p>
                             </div>
-                            <button
-                              onClick={(e) => handleDeleteProject(p.project_id, e)}
-                              className="rounded p-1 text-zinc-500 opacity-0 hover:bg-red-950/60 hover:text-red-400 group-hover:opacity-100"
-                              title="Elimina progetto"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                              <button
+                                onClick={(e) => handleOpenInMixer(p.project_id, e)}
+                                className="rounded p-1 text-zinc-400 hover:bg-[#FFD300]/20 hover:text-[#FFD300]"
+                                title="Apri nel Sala Prove Mixer (6-Stem)"
+                              >
+                                <Sliders className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                onClick={(e) => handleDeleteProject(p.project_id, e)}
+                                className="rounded p-1 text-zinc-500 hover:bg-red-950/60 hover:text-red-400"
+                                title="Elimina progetto"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -655,7 +698,7 @@ export default function App() {
                     G
                   </div>
                   <h1 className="text-3xl font-black tracking-tight text-white">
-                    Benvenuto in GhePensAI Studio 3.0
+                    Canzoniere AI — GhePensAI Studio
                   </h1>
                   <p className="mt-2 max-w-xl text-sm text-zinc-400">
                     Trascina un file audio nella barra a sinistra per generare un canzoniere{' '}

@@ -25,8 +25,8 @@ from typing import Optional
 from ghepensai import config
 from ghepensai.hardware import HardwareBackendManager
 from ghepensai.model_manager import ModelManager
-from ghepensai.models import SongProject
-from ghepensai.server.store import ProjectStore
+from ghepensai.models import MixerSession, SongProject
+from ghepensai.server.store import MixerStore, ProjectStore
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class JobStatus:
     job_id: str
-    kind: str  # "analyze" | "model_download"
+    kind: str  # "analyze" | "model_download" | "mixer_separate" | "mixer_dereverb"
     status: str = "queued"  # queued | running | completed | failed
     phase: str = "init"
     progress: float = 0.0
@@ -43,6 +43,7 @@ class JobStatus:
     elapsed_sec: float = 0.0
     logs: list[str] = field(default_factory=list)
     project_id: Optional[str] = None
+    session_id: Optional[str] = None
     model_id: Optional[str] = None
     error: Optional[str] = None
 
@@ -62,20 +63,23 @@ class JobStatus:
             "elapsed_sec": elapsed,
             "logs": self.logs[-120:],
             "project_id": self.project_id,
+            "session_id": self.session_id,
             "model_id": self.model_id,
             "error": self.error,
         }
 
 
 class PipelineJobManager:
-    """Orchestratore thread-safe a singolo worker per analisi audio e download modelli."""
+    """Orchestratore thread-safe a singolo worker per analisi audio, mixer 6-stem e download modelli."""
 
     def __init__(
         self,
         store: Optional[ProjectStore] = None,
         model_manager: Optional[ModelManager] = None,
+        mixer_store: Optional[MixerStore] = None,
     ) -> None:
         self.store = store or ProjectStore()
+        self.mixer_store = mixer_store or MixerStore()
         self.model_manager = model_manager or ModelManager()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ghepensai_job")
         self._dl_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ghepensai_dl")
@@ -97,6 +101,7 @@ class PipelineJobManager:
         message: Optional[str] = None,
         log_line: Optional[str] = None,
         project_id: Optional[str] = None,
+        session_id: Optional[str] = None,
         error: Optional[str] = None,
     ) -> None:
         with self._lock:
@@ -114,6 +119,8 @@ class PipelineJobManager:
                 job.logs.append(f"[{ts}] {log_line}")
             if project_id is not None:
                 job.project_id = project_id
+            if session_id is not None:
+                job.session_id = session_id
             if error is not None:
                 job.error = error
             if job.status in ("completed", "failed"):
@@ -239,13 +246,14 @@ class PipelineJobManager:
             t0 = time.perf_counter()
             audio_info = load_audio(audio_path)
             separated = SmartAudioSeparator().separate_for_songbook(audio_info, tier=resolved_tier)
+            sep_engine = "Mel-Band RoFormer / MDX" if "stems_v3" in str(separated.vocals_path) else "HTDemucs fallback"
             HardwareBackendManager.clear_memory()
             self._update(
                 job_id,
                 phase="beats",
                 progress=0.28,
                 message="Fase 2/5 — Analisi BPM & Downbeat (Beat This!)...",
-                log_line=f"✓ Separazione 2-stem completata in {time.perf_counter() - t0:.1f}s (durata audio: {audio_info.duration_seconds:.1f}s)",
+                log_line=f"✓ Separazione 2-stem ({sep_engine}) completata in {time.perf_counter() - t0:.1f}s (durata audio: {audio_info.duration_seconds:.1f}s)",
             )
 
             # ── FASE 2: Beat This! (BPM + Downbeat) ───────────────────────
@@ -399,3 +407,259 @@ class PipelineJobManager:
                 log_line=f"✗ ERRORE PIPELINE: {type(exc).__name__}: {exc}",
                 error=str(exc),
             )
+
+    # ── FASE 2: Sala Prove Mini-Mixer (6-Stem Separation & AI De-Reverb) ──
+
+    def submit_mixer_separation(
+        self,
+        *,
+        audio_path: Path,
+        title: str,
+        tier: Optional[str] = None,
+        auto_dereverb: bool = False,
+        preset: str = "raw",
+        session_id: Optional[str] = None,
+        linked_project_id: Optional[str] = None,
+    ) -> str:
+        job_id = uuid.uuid4().hex[:12]
+        sid = session_id or uuid.uuid4().hex[:12]
+        with self._lock:
+            self._jobs[job_id] = JobStatus(
+                job_id=job_id,
+                kind="mixer_separate",
+                status="queued",
+                phase="init",
+                progress=0.0,
+                message="Separazione 6-stem in coda...",
+                session_id=sid,
+            )
+
+        self._executor.submit(
+            self._run_mixer_separation,
+            job_id=job_id,
+            session_id=sid,
+            audio_path=Path(audio_path),
+            title=title,
+            tier=tier,
+            auto_dereverb=auto_dereverb,
+            preset=preset,
+            linked_project_id=linked_project_id,
+        )
+        return job_id
+
+    def _run_mixer_separation(
+        self,
+        *,
+        job_id: str,
+        session_id: str,
+        audio_path: Path,
+        title: str,
+        tier: Optional[str],
+        auto_dereverb: bool,
+        preset: str,
+        linked_project_id: Optional[str],
+    ) -> None:
+        t_start = time.perf_counter()
+        resolved_tier = HardwareBackendManager.resolve_tier(tier)
+
+        try:
+            self._update(
+                job_id,
+                status="running",
+                phase="load",
+                progress=0.08,
+                message="Caricamento traccia sala prove...",
+                log_line=f"Avvio Sala Prove Mini-Mixer [Tier={resolved_tier.value.upper()}] su {audio_path.name}",
+            )
+
+            from ghepensai.mixer.engine import build_preset_state
+            from ghepensai.separator.audio_io import load_audio
+            from ghepensai.separator.roformer_adapter import SmartAudioSeparator
+
+            audio_info = load_audio(audio_path)
+            self._update(
+                job_id,
+                phase="separation",
+                progress=0.22,
+                message="Separazione 6-stem AI (Voce, Chitarra, Basso, Batteria, Tastiere, Altro)...",
+                log_line=f"Durata audio: {audio_info.duration_seconds:.1f}s @ {audio_info.sample_rate}Hz",
+            )
+
+            sep = SmartAudioSeparator()
+            t0 = time.perf_counter()
+            stems_map, sep_engine = sep.separate_6stems(audio_info, tier=resolved_tier)
+            HardwareBackendManager.clear_memory()
+            self._update(
+                job_id,
+                phase="dereverb" if auto_dereverb else "finalize",
+                progress=0.72 if auto_dereverb else 0.90,
+                message=(
+                    "AI De-Reverb sala prove (asciugatura rimbombo)..."
+                    if auto_dereverb
+                    else "Salvataggio sessione Mini-Mixer..."
+                ),
+                log_line=f"✓ Separazione 6-stem ({sep_engine}) completata in {time.perf_counter() - t0:.1f}s: {', '.join(stems_map.keys())}",
+            )
+
+            dereverbed_map: dict[str, str] = {}
+            if auto_dereverb:
+                derev_dir = self.mixer_store.renders_dir / session_id / "dereverb"
+                target_stems = [k for k in ("vocals", "guitar", "drums") if k in stems_map]
+                for idx, sname in enumerate(target_stems):
+                    self._update(
+                        job_id,
+                        progress=0.72 + 0.22 * (idx / max(1, len(target_stems))),
+                        message=f"Asciugatura rimbombo AI su '{sname}'...",
+                    )
+                    dry_path, drv_engine = sep.dereverb_stem(
+                        stems_map[sname], output_dir=derev_dir, tier=resolved_tier
+                    )
+                    dereverbed_map[sname] = str(dry_path)
+                    self._update(
+                        job_id,
+                        log_line=f"✓ De-Reverb ({drv_engine}) su {sname}: {dry_path.name}",
+                    )
+                HardwareBackendManager.clear_memory()
+
+            initial_preset = "rehearsal_fix" if auto_dereverb and preset == "raw" else preset
+            m_state = build_preset_state(initial_preset, available_stems=list(stems_map.keys()))
+            if auto_dereverb:
+                m_state.room_cleanup = True
+                for sname in dereverbed_map:
+                    if sname in m_state.channels:
+                        m_state.channels[sname].dereverb = True
+
+            session = MixerSession(
+                session_id=session_id,
+                title=title,
+                created_at=datetime.now().isoformat(),
+                source_audio=str(audio_path),
+                duration_seconds=audio_info.duration_seconds,
+                sample_rate=audio_info.sample_rate,
+                tier_used=resolved_tier.value,
+                separation_engine=sep_engine,
+                stems=stems_map,
+                dereverbed_stems=dereverbed_map,
+                mixer_state=m_state,
+                linked_project_id=linked_project_id,
+            )
+            self.mixer_store.save(session)
+
+            elapsed = time.perf_counter() - t_start
+            self._update(
+                job_id,
+                status="completed",
+                phase="done",
+                progress=1.0,
+                message=f"✓ 6 tracce pronte nel Mini-Mixer in {elapsed:.1f}s!",
+                log_line=f"🎚️ Sessione Mixer '{title}' salvata ({session_id}) in {elapsed:.1f}s.",
+                session_id=session_id,
+            )
+        except Exception as exc:
+            logger.exception("Errore separazione 6-stem Mixer job %s:", job_id)
+            HardwareBackendManager.clear_memory()
+            self._update(
+                job_id,
+                status="failed",
+                phase="error",
+                message=f"Errore separazione Mixer: {exc}",
+                log_line=f"✗ ERRORE MIXER: {type(exc).__name__}: {exc}",
+                error=str(exc),
+            )
+
+    def submit_mixer_dereverb(
+        self,
+        *,
+        session_id: str,
+        stems_to_clean: Optional[list[str]] = None,
+        tier: Optional[str] = None,
+    ) -> str:
+        session = self.mixer_store.get(session_id)
+        if session is None:
+            raise KeyError(f"Sessione mixer non trovata: {session_id}")
+
+        job_id = uuid.uuid4().hex[:12]
+        with self._lock:
+            self._jobs[job_id] = JobStatus(
+                job_id=job_id,
+                kind="mixer_dereverb",
+                status="queued",
+                phase="dereverb",
+                progress=0.05,
+                message="AI De-Reverb sala prove in coda...",
+                session_id=session_id,
+            )
+
+        def _worker() -> None:
+            t_start = time.perf_counter()
+            resolved_tier = HardwareBackendManager.resolve_tier(tier or session.tier_used)
+            try:
+                from ghepensai.separator.roformer_adapter import SmartAudioSeparator
+
+                sep = SmartAudioSeparator()
+                derev_dir = self.mixer_store.renders_dir / session_id / "dereverb"
+                targets = (
+                    [s for s in stems_to_clean if s in session.stems]
+                    if stems_to_clean
+                    else [s for s in ("vocals", "guitar", "drums", "piano", "other") if s in session.stems]
+                )
+                if not targets:
+                    targets = list(session.stems.keys())
+
+                self._update(
+                    job_id,
+                    status="running",
+                    progress=0.1,
+                    message="Asciugatura rimbombo sala prove (AI De-Reverb)...",
+                    log_line=f"Avvio De-Reverb AI su {len(targets)} tracce: {', '.join(targets)}",
+                )
+
+                updated_derev = dict(session.dereverbed_stems)
+                for idx, sname in enumerate(targets):
+                    self._update(
+                        job_id,
+                        progress=0.12 + 0.80 * (idx / max(1, len(targets))),
+                        message=f"AI De-Reverb ({idx + 1}/{len(targets)}): {sname}...",
+                    )
+                    dry_path, engine = sep.dereverb_stem(
+                        session.stems[sname], output_dir=derev_dir, tier=resolved_tier
+                    )
+                    updated_derev[sname] = str(dry_path)
+                    self._update(
+                        job_id,
+                        log_line=f"✓ De-Reverb ({engine}) completato su '{sname}'",
+                    )
+
+                latest = self.mixer_store.get(session_id) or session
+                latest.dereverbed_stems = updated_derev
+                latest.mixer_state.room_cleanup = True
+                for sname in targets:
+                    if sname in latest.mixer_state.channels:
+                        latest.mixer_state.channels[sname].dereverb = True
+                self.mixer_store.save(latest)
+                HardwareBackendManager.clear_memory()
+
+                elapsed = time.perf_counter() - t_start
+                self._update(
+                    job_id,
+                    status="completed",
+                    phase="done",
+                    progress=1.0,
+                    message=f"✓ Rimbombo sala prove asciugato in {elapsed:.1f}s!",
+                    log_line=f"✨ De-Reverb completato su {len(targets)} tracce in {elapsed:.1f}s.",
+                    session_id=session_id,
+                )
+            except Exception as exc:
+                logger.exception("Errore De-Reverb Mixer job %s:", job_id)
+                HardwareBackendManager.clear_memory()
+                self._update(
+                    job_id,
+                    status="failed",
+                    phase="error",
+                    message=f"Errore De-Reverb: {exc}",
+                    log_line=f"✗ ERRORE DE-REVERB: {exc}",
+                    error=str(exc),
+                )
+
+        self._executor.submit(_worker)
+        return job_id

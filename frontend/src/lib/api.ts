@@ -1,5 +1,10 @@
 import type {
   JobStatus,
+  MixerAudioFormat,
+  MixerPreset,
+  MixerSession,
+  MixerSessionSummary,
+  MixerState,
   ModelItem,
   NotationMode,
   ProjectSummary,
@@ -151,5 +156,132 @@ export const api = {
       throw new Error(msg);
     }
     return resp.blob();
+  },
+
+  // ── Sala Prove Mini-Mixer API ─────────────────────────────────────────
+
+  listMixerPresets(): Promise<{ presets: MixerPreset[] }> {
+    return apiJson<{ presets: MixerPreset[] }>('/api/mixer/presets');
+  },
+
+  listMixerSessions(): Promise<{ sessions: MixerSessionSummary[] }> {
+    return apiJson<{ sessions: MixerSessionSummary[] }>('/api/mixer/sessions');
+  },
+
+  getMixerSession(sessionId: string): Promise<MixerSession> {
+    return apiJson<MixerSession>(`/api/mixer/sessions/${encodeURIComponent(sessionId)}`);
+  },
+
+  deleteMixerSession(sessionId: string): Promise<{ deleted: boolean }> {
+    return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  },
+
+  async separateMixerAudio(params: {
+    file: File;
+    title?: string;
+    tier?: string;
+    autoDereverb: boolean;
+    preset?: string;
+  }): Promise<{ job_id: string; session_id: string }> {
+    const fd = new FormData();
+    fd.append('file', params.file);
+    if (params.title) fd.append('title', params.title);
+    if (params.tier) fd.append('tier', params.tier);
+    fd.append('auto_dereverb', String(params.autoDereverb));
+    if (params.preset) fd.append('preset', params.preset);
+    return apiJson('/api/mixer/separate', { method: 'POST', body: fd });
+  },
+
+  openProjectInMixer(
+    projectId: string,
+    autoDereverb = false
+  ): Promise<{ job_id: string; session_id: string }> {
+    return apiJson(
+      `/api/mixer/from-project/${encodeURIComponent(projectId)}?auto_dereverb=${autoDereverb}`,
+      { method: 'POST' }
+    );
+  },
+
+  saveMixerState(sessionId: string, state: MixerState): Promise<MixerSession> {
+    return apiJson<MixerSession>(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/state`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state),
+    });
+  },
+
+  triggerMixerDereverb(
+    sessionId: string,
+    stems?: string[]
+  ): Promise<{ job_id: string; session_id: string }> {
+    return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/dereverb`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stems: stems || null }),
+    });
+  },
+
+  getMixerStemUrl(sessionId: string, stemName: string, dereverb = false): string {
+    const q = dereverb ? '?dereverb=true' : '';
+    return `/api/mixer/sessions/${encodeURIComponent(sessionId)}/stem/${encodeURIComponent(stemName)}${q}`;
+  },
+
+  renderMixerPreview(
+    sessionId: string,
+    state: MixerState
+  ): Promise<{
+    preview_url: string;
+    duration_seconds: number;
+    integrated_lufs: number;
+    peak_dbfs: number;
+  }> {
+    return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/render-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state),
+    });
+  },
+
+  async exportMixerAudio(
+    sessionId: string,
+    payload: {
+      mode: 'mix' | 'minus_one' | 'stems_zip';
+      audio_format: MixerAudioFormat;
+      exclude_stem?: string;
+      apply_dsp?: boolean;
+      mixer_state?: MixerState;
+    }
+  ): Promise<Blob> {
+    const resp = await fetch(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const d = await resp.json();
+        if (d?.detail) msg = String(d.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return resp.blob();
+  },
+
+  sendMixerToSongbook(
+    sessionId: string,
+    payload: {
+      title?: string;
+      language?: string;
+      mixer_state?: MixerState;
+    }
+  ): Promise<{ job_id: string; project_id: string; session_id: string }> {
+    return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/send-to-songbook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
   },
 };

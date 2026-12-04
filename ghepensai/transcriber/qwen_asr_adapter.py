@@ -103,7 +103,13 @@ ASR_CHUNK_THRESHOLD_SEC = 90.0
 
 
 def _ensure_qwen_asr_compat() -> None:
-    """Stub leggero di `nagisa` su Linux per permettere l'import di `qwen_asr`."""
+    """
+    Patch di compatibilità per `qwen_asr`:
+      1. Stub leggero di `nagisa` su Linux se non installato.
+      2. Compatibilità `transformers` v5: in `transformers>=5`, `PretrainedConfig.__init__`
+         esegue `validate_token_ids()` -> `self.get_text_config(decoder=True)` PRIMA che
+         `Qwen3ASRConfig.__init__` inizializzi `self.thinker_config`.
+    """
     if "nagisa" not in sys.modules:
         try:
             import nagisa  # noqa: F401
@@ -111,6 +117,119 @@ def _ensure_qwen_asr_compat() -> None:
             stub = types.ModuleType("nagisa")
             stub.tagging = lambda text: types.SimpleNamespace(words=list(text))  # type: ignore[attr-defined]
             sys.modules["nagisa"] = stub
+
+    try:
+        from qwen_asr.core.transformers_backend.configuration_qwen3_asr import (  # type: ignore[import]
+            Qwen3ASRConfig,
+            Qwen3ASRThinkerConfig,
+        )
+
+        if not getattr(Qwen3ASRConfig, "_ghepensai_v5_patched", False):
+            _orig_get_text_cfg = Qwen3ASRConfig.get_text_config
+
+            def _safe_get_text_config(self, decoder: bool = False):
+                if not hasattr(self, "thinker_config") or self.thinker_config is None:
+                    return self
+                return _orig_get_text_cfg(self, decoder=decoder)
+
+            Qwen3ASRConfig.get_text_config = _safe_get_text_config  # type: ignore[method-assign]
+            Qwen3ASRConfig._ghepensai_v5_patched = True  # type: ignore[attr-defined]
+
+        if not getattr(Qwen3ASRThinkerConfig, "_ghepensai_v5_patched", False):
+            _orig_thinker_get_text = getattr(Qwen3ASRThinkerConfig, "get_text_config", None)
+            if callable(_orig_thinker_get_text):
+                def _safe_thinker_get_text_config(self, decoder: bool = False):
+                    if not hasattr(self, "text_config") or self.text_config is None:
+                        return self
+                    return _orig_thinker_get_text(self, decoder=decoder)
+
+                Qwen3ASRThinkerConfig.get_text_config = _safe_thinker_get_text_config  # type: ignore[method-assign]
+            for _tok_attr in ("pad_token_id", "bos_token_id", "eos_token_id"):
+                if not hasattr(Qwen3ASRThinkerConfig, _tok_attr):
+                    setattr(Qwen3ASRThinkerConfig, _tok_attr, None)
+                if not hasattr(Qwen3ASRConfig, _tok_attr):
+                    setattr(Qwen3ASRConfig, _tok_attr, None)
+            Qwen3ASRThinkerConfig._ghepensai_v5_patched = True  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+    # 3. Compatibilità `transformers` v5: `ROPE_INIT_FUNCTIONS["default"]` rimosso in v5
+    try:
+        from transformers import modeling_rope_utils as _rope_utils  # type: ignore[import]
+
+        if "default" not in _rope_utils.ROPE_INIT_FUNCTIONS:
+            def _compute_default_rope(cfg, device=None, seq_len=None, **kwargs):
+                rope_params = getattr(cfg, "rope_parameters", None) or getattr(cfg, "rope_scaling", None)
+                base = getattr(cfg, "rope_theta", None)
+                if base is None and isinstance(rope_params, dict):
+                    base = rope_params.get("rope_theta")
+                base = float(base or 10000.0)
+                partial_factor = float(getattr(cfg, "partial_rotary_factor", 1.0) or 1.0)
+                head_dim = getattr(cfg, "head_dim", None) or (cfg.hidden_size // cfg.num_attention_heads)
+                dim = int(head_dim * partial_factor)
+                inv_freq = 1.0 / (
+                    base ** (torch.arange(0, dim, 2, dtype=torch.int64).to(device=device, dtype=torch.float) / dim)
+                )
+                return inv_freq, 1.0
+
+            _rope_utils.ROPE_INIT_FUNCTIONS["default"] = _compute_default_rope
+            try:
+                from qwen_asr.core.transformers_backend import modeling_qwen3_asr as _mq  # type: ignore[import]
+
+                if hasattr(_mq, "ROPE_INIT_FUNCTIONS") and "default" not in _mq.ROPE_INIT_FUNCTIONS:
+                    _mq.ROPE_INIT_FUNCTIONS["default"] = _compute_default_rope
+                rot_cls = getattr(_mq, "Qwen3ASRThinkerTextRotaryEmbedding", None)
+                if rot_cls is not None and not hasattr(rot_cls, "compute_default_rope_parameters"):
+                    rot_cls.compute_default_rope_parameters = staticmethod(_compute_default_rope)
+
+                # 4. Compatibilità `transformers` v5: `prepare_inputs_for_generation` può ricevere `cache_position=None`
+                thinker_cls = getattr(_mq, "Qwen3ASRThinkerForConditionalGeneration", None)
+                if thinker_cls is not None and not getattr(thinker_cls, "_ghepensai_v5_patched", False):
+                    _orig_prep = thinker_cls.prepare_inputs_for_generation
+
+                    def _safe_prepare_inputs(
+                        self,
+                        input_ids,
+                        past_key_values=None,
+                        attention_mask=None,
+                        inputs_embeds=None,
+                        cache_position=None,
+                        position_ids=None,
+                        use_cache=True,
+                        input_features=None,
+                        feature_attention_mask=None,
+                        **kwargs,
+                    ):
+                        if cache_position is None:
+                            past_len = 0
+                            if past_key_values is not None and hasattr(past_key_values, "get_seq_length"):
+                                try:
+                                    past_len = int(past_key_values.get_seq_length())
+                                except Exception:
+                                    past_len = 0
+                            seq_len = input_ids.shape[1] if input_ids is not None else inputs_embeds.shape[1]
+                            dev = input_ids.device if input_ids is not None else inputs_embeds.device
+                            cache_position = torch.arange(past_len, past_len + seq_len, device=dev)
+                        return _orig_prep(
+                            self,
+                            input_ids,
+                            past_key_values=past_key_values,
+                            attention_mask=attention_mask,
+                            inputs_embeds=inputs_embeds,
+                            cache_position=cache_position,
+                            position_ids=position_ids,
+                            use_cache=use_cache,
+                            input_features=input_features,
+                            feature_attention_mask=feature_attention_mask,
+                            **kwargs,
+                        )
+
+                    thinker_cls.prepare_inputs_for_generation = _safe_prepare_inputs  # type: ignore[method-assign]
+                    thinker_cls._ghepensai_v5_patched = True  # type: ignore[attr-defined]
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def detect_language_from_text(text: str, explicit_lang: Optional[str] = None) -> str:

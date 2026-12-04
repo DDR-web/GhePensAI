@@ -14,6 +14,9 @@ from ghepensai.hardware import HardwareBackendManager
 
 load_dotenv()
 
+# Evita rallentamenti Xet su Linux quando si scaricano i modelli da HuggingFace Hub
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 VERSION = "v0.3.0-beta"
 APP_NAME = "GhePensAI Studio"
 
@@ -24,10 +27,11 @@ PROJECT_ROOT = Path(__file__).parent.parent
 CACHE_DIR = PROJECT_ROOT / "cache"
 MODELS_DIR = CACHE_DIR / "models"
 PROJECTS_DIR = CACHE_DIR / "projects"
+MIXER_DIR = CACHE_DIR / "mixer"
 OUTPUT_DIR = PROJECT_ROOT / "output"
 TEMP_DIR = PROJECT_ROOT / ".tmp"
 
-for _d in (CACHE_DIR, MODELS_DIR, PROJECTS_DIR, OUTPUT_DIR, TEMP_DIR):
+for _d in (CACHE_DIR, MODELS_DIR, PROJECTS_DIR, MIXER_DIR, OUTPUT_DIR, TEMP_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # ---------------------------------------------------------------------------

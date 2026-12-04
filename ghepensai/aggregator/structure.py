@@ -292,6 +292,19 @@ class StructureDetector:
                     flags[i] = True
                     flags[j] = True
 
+        # Un verso singolo isolato di 1-2 parole (es. parola-hook finale di strofa come
+        # "Californication") NON deve essere scambiato per un ritornello autonomo se è
+        # attaccato a versi narrativi della strofa.
+        for i in range(n):
+            if not flags[i]:
+                continue
+            word_count_i = len(token_sets[i])
+            if word_count_i < 2:
+                prev_rec = i > 0 and flags[i - 1]
+                next_rec = i + 1 < n and flags[i + 1]
+                if not prev_rec and not next_rec:
+                    flags[i] = False
+
         # Bridge smoothing: se una singola riga cantata (non strumentale) è circondata
         # da righe ricorrenti contigue (gap < 1.8s), appartiene allo stesso ritornello.
         for i in range(1, n - 1):
@@ -1003,7 +1016,13 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
         for i in range(n):
             for j in range(i + 1, n):
                 si, sj = stanzas[i], stanzas[j]
-                if si["word_count"] >= 2 and sj["word_count"] >= 2:
+                # Una stanza di ritornello deve avere almeno 3 parole (o >=2 righe con >=2 parole)
+                # per evitare che una singola parola-hook in coda a una strofa crei un falso Ritornello.
+                min_words_ok = (
+                    (si["word_count"] >= 3 and sj["word_count"] >= 3)
+                    or (len(si["lines"]) >= 2 and len(sj["lines"]) >= 2 and si["word_count"] >= 2 and sj["word_count"] >= 2)
+                )
+                if min_words_ok:
                     ratio = SequenceMatcher(None, si["cleaned_text"], sj["cleaned_text"]).ratio()
                     jaccard = 0.0
                     if si["word_count"] >= 3 and sj["word_count"] >= 3:

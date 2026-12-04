@@ -108,24 +108,36 @@ class SmartAudioSeparator:
         self,
         audio_info: AudioInfo,
         tier: Optional[str | PerformanceTier] = None,
-    ) -> SeparatedTracks:
+    ) -> tuple[dict[str, str], str]:
         """
         Estrae 6 tracce (vocals, drums, bass, guitar, piano, other) on-demand
         per il Mini-Mixer da Sala Prove (Fase 2) e gli Spartiti/Tab (Fase 3).
+
+        Returns:
+            `(stems_dict, engine_tag)` dove `stems_dict` mappa i nomi canonici
+            (`vocals`, `guitar`, `bass`, `drums`, `piano`, `other`) ai file WAV su disco.
         """
         resolved_tier = HardwareBackendManager.resolve_tier(tier)
+        expected_names = ("vocals", "drums", "bass", "guitar", "piano", "other")
         if resolved_tier == PerformanceTier.STUDIO:
             stem_dir = self._stem_cache_dir(audio_info, "roformer6s")
-            expected_names = ("vocals", "drums", "bass", "guitar", "piano", "other")
-            if all((stem_dir / f"{n}.wav").exists() for n in expected_names):
-                return self._build_6stem_tracks(stem_dir, audio_info)
+            if all((stem_dir / f"{n}.wav").exists() and (stem_dir / f"{n}.wav").stat().st_size > 0 for n in expected_names):
+                logger.info("✓ Cache hit 6-stem (BS-RoFormer-SW): %s", stem_dir.name)
+                return {n: str(stem_dir / f"{n}.wav") for n in expected_names}, "bs_roformer_6s"
             try:
                 self._run_audio_separator_6stem(
                     audio_info=audio_info,
                     model_filename=config.ROFORMER_STUDIO_6STEM,
                     stem_dir=stem_dir,
                 )
-                return self._build_6stem_tracks(stem_dir, audio_info)
+                found = {
+                    n: str(stem_dir / f"{n}.wav")
+                    for n in expected_names
+                    if (stem_dir / f"{n}.wav").exists() and (stem_dir / f"{n}.wav").stat().st_size > 0
+                }
+                if len(found) >= 4:
+                    return found, "bs_roformer_6s"
+                raise RuntimeError(f"BS-RoFormer-SW ha prodotto solo {list(found.keys())}")
             except Exception as exc:
                 logger.warning("BS-RoFormer-SW 6-stem fallito (%s), fallback htdemucs_6s.", exc)
 
@@ -133,9 +145,117 @@ class SmartAudioSeparator:
 
         adapter = DemucsAdapter(model_name="htdemucs_6s", cache_dir=config.CACHE_DIR)
         try:
-            return adapter.separate(audio_info)
+            tracks = adapter.separate(audio_info)
         finally:
             adapter.clear_model()
+
+        stems_map: dict[str, str] = {}
+        mapping = {
+            "vocals": tracks.vocals_path,
+            "guitar": tracks.guitar_path,
+            "bass": tracks.bass_path,
+            "drums": tracks.drums_path,
+            "piano": tracks.piano_path,
+            "other": tracks.accompaniment_path,
+        }
+        for k, p in mapping.items():
+            if p and Path(p).exists():
+                stems_map[k] = str(p)
+        return stems_map, "htdemucs_6s"
+
+    def dereverb_stem(
+        self,
+        audio_path: str | Path,
+        output_dir: Optional[Path] = None,
+        tier: Optional[str | PerformanceTier] = None,
+    ) -> tuple[Path, str]:
+        """
+        Asciuga il rimbombo da sala prove su uno stem (o traccia intera) usando
+        `Mel-Band RoFormer De-Reverb` su GPU Studio, con fallback pulito su
+        Pedalboard Room-Cleanup (highpass + noise gate adattivo) se offline/CPU.
+        """
+        src = Path(audio_path)
+        if not src.exists():
+            raise FileNotFoundError(f"File audio per De-Reverb non trovato: {src}")
+
+        resolved_tier = HardwareBackendManager.resolve_tier(tier)
+        out_root = Path(output_dir) if output_dir else (src.parent / "dereverb")
+        out_root.mkdir(parents=True, exist_ok=True)
+        out_wav = out_root / f"{src.stem}_dry.wav"
+
+        if out_wav.exists() and out_wav.stat().st_size > 1024:
+            logger.info("✓ Cache hit De-Reverb: %s", out_wav.name)
+            return out_wav, "cached"
+
+        if resolved_tier == PerformanceTier.STUDIO:
+            try:
+                from audio_separator.separator import Separator  # type: ignore[import]
+
+                hw = HardwareBackendManager.detect_profile()
+                info = sf.info(str(src))
+                sep = Separator(
+                    log_level=logging.WARNING,
+                    model_file_dir=str(self.models_dir),
+                    output_dir=str(out_root),
+                    output_format="WAV",
+                    sample_rate=info.samplerate,
+                    use_soundfile=True,
+                    use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
+                    use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
+                )
+                try:
+                    sep.load_model(model_filename=config.ROFORMER_DEREVERB)
+                    out_files = sep.separate(str(src))
+                finally:
+                    del sep
+                    HardwareBackendManager.clear_memory()
+
+                dry_candidate: Optional[Path] = None
+                extras: list[Path] = []
+                for f in out_files or []:
+                    p = Path(f)
+                    if not p.is_absolute():
+                        p = out_root / p
+                    if not p.exists():
+                        continue
+                    low = p.name.lower()
+                    if "noreverb" in low or "no_reverb" in low or "no reverb" in low or "(dry)" in low:
+                        dry_candidate = p
+                    else:
+                        extras.append(p)
+                if dry_candidate is None and extras:
+                    dry_candidate = extras[0]
+                    extras = extras[1:]
+
+                if dry_candidate is not None and dry_candidate.exists():
+                    dry_candidate.replace(out_wav)
+                    for ex in extras:
+                        ex.unlink(missing_ok=True)
+                    logger.info("✓ AI De-Reverb completato (%s): %s", config.ROFORMER_DEREVERB, out_wav.name)
+                    return out_wav, "roformer_dereverb"
+            except Exception as exc:
+                logger.warning(
+                    "⚠ Mel-Band RoFormer De-Reverb fallito (%s), fallback DSP Pedalboard...",
+                    exc,
+                )
+
+        # Fallback 100% locale via Spotify Pedalboard (Highpass + NoiseGate + transient tighten)
+        data, sr = sf.read(str(src), dtype="float32", always_2d=True)
+        stereo = data[:, :2].T if data.shape[1] >= 2 else np.stack([data[:, 0], data[:, 0]], axis=0)
+        stereo = np.ascontiguousarray(stereo, dtype=np.float32)
+        try:
+            from pedalboard import Compressor, HighpassFilter, NoiseGate, Pedalboard
+
+            board = Pedalboard([
+                HighpassFilter(cutoff_frequency_hz=90.0),
+                NoiseGate(threshold_db=-38.0, ratio=3.0, attack_ms=3.0, release_ms=110.0),
+                Compressor(threshold_db=-18.0, ratio=2.0, attack_ms=10.0, release_ms=90.0),
+            ])
+            cleaned = board(stereo, sr)
+        except Exception:
+            cleaned = stereo
+        sf.write(str(out_wav), cleaned.T, samplerate=sr, subtype="PCM_16")
+        return out_wav, "pedalboard_dereverb"
 
     # ── Esecuzione `audio-separator` ──────────────────────────────────────
 

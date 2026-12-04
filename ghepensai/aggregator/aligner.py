@@ -136,7 +136,7 @@ class AlignerConfig:
     max_chars_per_line:       int   = config.LINE_MAX_CHARS         # 60
     min_overlap_ratio:        float = config.CHORD_OVERLAP_RATIO    # 0.10
     min_instrumental_gap:     float = config.MIN_INSTRUMENTAL_GAP
-    assolo_threshold:         float = 8.0
+    assolo_threshold:         float = 16.0
     chord_min_spacing_chars:  int   = 3
     beat_quantize:            bool  = True                          # SNAP alla griglia metrica
     beat_snap_ms:             float = config.SNAP_TOLERANCE_MS / 1000.0  # tolleranza in secondi
@@ -183,10 +183,23 @@ class ChordTextAligner:
         # ── Step 2: Inserimento sezioni strumentali (EC-1 + EC-3) ─────────
         all_segments = self._insert_instrumental_gaps(word_lines, chord_timeline)
 
-        # ── Step 3: Allineamento accordi per ogni segmento ────────────────
+        # ── Step 3: Risoluzione proprietà univoca degli accordi sui confini ─
+        # Ogni ChordEvent appartiene a UNA SOLA riga (evita di duplicare l'ultimo
+        # accordo di una strofa come primo accordo del ritornello o dello strumentale).
+        per_seg_events = self._resolve_segment_chords(all_segments, chord_timeline)
+
+        # ── Step 4: Allineamento accordi per ogni segmento ────────────────
         aligned: list[AlignedLine] = []
-        for seg_idx, seg in enumerate(all_segments):
-            aligned.append(self._align_segment(seg, chord_timeline, beat_times, line_index=seg_idx))
+        for seg_idx, (seg, seg_chords) in enumerate(zip(all_segments, per_seg_events)):
+            aligned.append(
+                self._align_segment(
+                    seg,
+                    chord_timeline,
+                    beat_times,
+                    line_index=seg_idx,
+                    preselected_chords=seg_chords,
+                )
+            )
 
         n_text  = sum(1 for s in all_segments if not s.is_instrumental)
         n_instr = sum(1 for s in all_segments if s.is_instrumental)
@@ -326,8 +339,7 @@ class ChordTextAligner:
         last_word_time = word_lines[-1].end_time
         outro_gap = song_end - last_word_time
         if outro_gap >= self.cfg.min_instrumental_gap:
-            base_label = "[Assolo]" if outro_gap >= self.cfg.assolo_threshold else "[Instrumental / Outro]"
-            label = f"{base_label} __INSTRUMENTAL_ZONE__"
+            label = "[Instrumental / Outro] __INSTRUMENTAL_ZONE__"
             logger.debug(
                 "EC-4: Outro gap %.1fs [%.2f–%.2f] → %s (EOF guard hardened)",
                 outro_gap, last_word_time, song_end, label,
@@ -380,16 +392,99 @@ class ChordTextAligner:
         ))
 
 
-    # ── Step 3: Allineamento singolo segmento ─────────────────────────────
+    # ── Step 3: Proprietà univoca degli accordi sui confini tra righe ─────
+
+    def _resolve_segment_chords(
+        self,
+        segments:       list[_LineSegment],
+        chord_timeline: ChordTimeline,
+    ) -> list[list[ChordEvent]]:
+        """
+        Assegna ciascun `ChordEvent` a UNA SOLA riga (segmento), eliminando le
+        duplicazioni tipiche sui confini tra strofa/ritornello o riga/strumentale
+        (es. l'ultimo accordo di una strofa che ricompare come primo accordo del ritornello).
+
+        Regola musicale:
+          - Se un `ChordEvent` si sovrappone sia a `seg_a` sia a `seg_b`:
+            * Se inizia negli ultimi `0.35s` di `seg_a` (o nell'ultimo 30% di `seg_a`
+              quando `seg_a` ha già almeno un altro accordo) e risuona prevalentemente
+              dentro `seg_b` → è un'anticipazione del battere di `seg_b` → assegnalo SOLO a `seg_b`.
+            * Altrimenti è l'accordo che ha attaccato dentro `seg_a` e semplicemente
+              risuona oltre la fine della riga → assegnalo SOLO a `seg_a`.
+        """
+        if not segments:
+            return []
+
+        id_map: dict[int, int] = {id(ev): idx for idx, ev in enumerate(chord_timeline.events)}
+        raw_per_seg: list[list[ChordEvent]] = [
+            self._find_overlapping_chords(seg, chord_timeline) for seg in segments
+        ]
+        if len(segments) <= 1:
+            return raw_per_seg
+
+        # Mappa ogni ChordEvent (per indice) ai segmenti candidati
+        event_to_segs: dict[int, list[int]] = {}
+        for s_idx, evs in enumerate(raw_per_seg):
+            for ev in evs:
+                ev_idx = id_map.get(id(ev))
+                if ev_idx is not None:
+                    event_to_segs.setdefault(ev_idx, []).append(s_idx)
+
+        owner_of: dict[int, int] = {}
+        for ev_idx, cand_segs in event_to_segs.items():
+            if len(cand_segs) == 1:
+                owner_of[ev_idx] = cand_segs[0]
+                continue
+
+            ev = chord_timeline.events[ev_idx]
+            # Sceglie il segmento proprietario con regola di attacco/anticipazione
+            chosen = cand_segs[0]
+            for next_s in cand_segs[1:]:
+                seg_a = segments[chosen]
+                seg_b = segments[next_s]
+                ov_a = max(0.0, min(ev.end_time, seg_a.end_time) - max(ev.start_time, seg_a.start_time))
+                ov_b = max(0.0, min(ev.end_time, seg_b.end_time) - max(ev.start_time, seg_b.start_time))
+
+                starts_near_tail_a = (seg_a.end_time - ev.start_time) <= 0.35
+                seg_a_has_other = len(raw_per_seg[chosen]) > 1
+                late_in_a = (
+                    seg_a_has_other
+                    and seg_a.duration > 0
+                    and ev.start_time >= seg_a.start_time + seg_a.duration * 0.65
+                )
+
+                if (starts_near_tail_a and ov_b >= ov_a) or (late_in_a and ov_b > ov_a * 1.4):
+                    chosen = next_s
+                else:
+                    # L'accordo ha attaccato in seg_a: non passarlo ai segmenti successivi
+                    break
+            owner_of[ev_idx] = chosen
+
+        resolved: list[list[ChordEvent]] = []
+        for s_idx, evs in enumerate(raw_per_seg):
+            kept = [
+                ev
+                for ev in evs
+                if owner_of.get(id_map.get(id(ev), -1), s_idx) == s_idx
+            ]
+            resolved.append(kept)
+        return resolved
+
+    # ── Step 4: Allineamento singolo segmento ─────────────────────────────
 
     def _align_segment(
         self,
-        segment:        _LineSegment,
-        chord_timeline: ChordTimeline,
-        beat_times:     list[float] | None = None,
-        line_index:     int = 0,
+        segment:            _LineSegment,
+        chord_timeline:     ChordTimeline,
+        beat_times:         list[float] | None = None,
+        line_index:         int = 0,
+        preselected_chords: Optional[list[ChordEvent]] = None,
     ) -> AlignedLine:
-        overlapping = self._find_overlapping_chords(segment, chord_timeline)
+        overlapping = (
+            preselected_chords
+            if preselected_chords is not None
+            else self._find_overlapping_chords(segment, chord_timeline)
+        )
 
         if not overlapping:
             return AlignedLine(

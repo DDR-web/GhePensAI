@@ -18,7 +18,13 @@ dependencies = [
     "torchaudio>=2.1.0",
     "demucs>=4.0.0",
     "audio-separator>=0.28.0",
+    "ml-collections>=0.1.1",
+    "rotary-embedding-torch>=0.6.1,<0.7.0",
     "torch-directml>=0.2.0; sys_platform == 'win32'",
+
+    # ── Phase 2 Mini-Mixer DSP & Loudness ───────────────────────────────────
+    "pedalboard>=0.9.10",
+    "pyloudnorm>=0.1.1",
 
     # ── Speech-To-Text & Forced Alignment ───────────────────────────────────
     "qwen-asr>=0.0.5",

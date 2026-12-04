@@ -36,10 +36,16 @@ from ghepensai.aggregator.setlist_compiler import SetlistCompiler
 from ghepensai.aggregator.structure import StructureConfig, StructureDetector
 from ghepensai.chord_detector.theory import suggest_capo, transform_song_sheet
 from ghepensai.hardware import HardwareBackendManager
+from ghepensai.mixer.engine import (
+    MIXER_PRESETS,
+    build_preset_state,
+    export_stems_zip,
+    render_mix,
+)
 from ghepensai.model_manager import ModelManager
-from ghepensai.models import SongProject
+from ghepensai.models import MixerState, SongProject
 from ghepensai.server.jobs import PipelineJobManager
-from ghepensai.server.store import ProjectStore
+from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
 
@@ -74,6 +80,30 @@ class SetlistCompileRequest(BaseModel):
     vocab_mode: str = "full"
 
 
+class MixerDereverbRequest(BaseModel):
+    stems: Optional[list[str]] = None
+    tier: Optional[str] = None
+
+
+class MixerExportRequest(BaseModel):
+    mode: str = "mix"  # "mix" | "minus_one" | "stems_zip"
+    audio_format: str = "mp3"  # "wav" | "mp3" | "flac"
+    exclude_stem: Optional[str] = None
+    apply_dsp: bool = True
+    mixer_state: Optional[MixerState] = None
+
+
+class MixerToSongbookRequest(BaseModel):
+    title: Optional[str] = None
+    language: Optional[str] = None
+    tier: Optional[str] = None
+    chord_vocab_mode: str = "full"
+    snap_tolerance_ms: int = config.SNAP_TOLERANCE_MS
+    custom_lyrics: Optional[str] = None
+    use_lrclib: bool = False
+    mixer_state: Optional[MixerState] = None
+
+
 # ---------------------------------------------------------------------------
 # App Factory (testabile con progetti/modelli isolati)
 # ---------------------------------------------------------------------------
@@ -83,10 +113,16 @@ def create_app(
     store: Optional[ProjectStore] = None,
     model_manager: Optional[ModelManager] = None,
     job_manager: Optional[PipelineJobManager] = None,
+    mixer_store: Optional[MixerStore] = None,
 ) -> FastAPI:
     _store = store or ProjectStore()
+    _mixer_store = mixer_store or MixerStore()
     _model_manager = model_manager or ModelManager()
-    _job_manager = job_manager or PipelineJobManager(store=_store, model_manager=_model_manager)
+    _job_manager = job_manager or PipelineJobManager(
+        store=_store,
+        model_manager=_model_manager,
+        mixer_store=_mixer_store,
+    )
 
     app = FastAPI(
         title="GhePensAI Studio API",
@@ -462,6 +498,298 @@ def create_app(
             media_type="application/pdf",
             headers={"Content-Disposition": f'attachment; filename="{safe_title}.pdf"'},
         )
+
+    # ── 7B. FASE 2 — Sala Prove Mini-Mixer (6-Stem + De-Reverb + Pedalboard) ─
+
+    @app.get("/api/mixer/presets")
+    def list_mixer_presets() -> dict:
+        presets = [
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "description": p["description"],
+                "state": build_preset_state(p["id"]).model_dump(),
+            }
+            for p in MIXER_PRESETS.values()
+        ]
+        return {"presets": presets}
+
+    @app.get("/api/mixer/sessions")
+    def list_mixer_sessions() -> dict:
+        return {"sessions": _mixer_store.list_summaries()}
+
+    @app.get("/api/mixer/sessions/{session_id}")
+    def get_mixer_session(session_id: str) -> dict:
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail=f"Sessione mixer non trovata: {session_id}")
+        return sess.model_dump()
+
+    @app.delete("/api/mixer/sessions/{session_id}")
+    def delete_mixer_session(session_id: str) -> dict:
+        ok = _mixer_store.delete(session_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"Sessione mixer non trovata: {session_id}")
+        return {"deleted": True, "session_id": session_id}
+
+    @app.post("/api/mixer/separate")
+    async def mixer_separate_audio(
+        file: UploadFile = File(...),
+        title: Optional[str] = Form(None),
+        tier: Optional[str] = Form(None),
+        auto_dereverb: bool = Form(False),
+        preset: str = Form("raw"),
+    ) -> dict:
+        filename = Path(file.filename or "audio.wav").name
+        ext = Path(filename).suffix.lower()
+        allowed = {".mp3", ".wav", ".m4a", ".mp4", ".flac", ".ogg", ".aac", ".wma", ".aiff"}
+        if ext not in allowed:
+            raise HTTPException(status_code=400, detail=f"Formato audio non supportato: {ext}")
+
+        session_id = uuid.uuid4().hex[:12]
+        upload_dir = _mixer_store.uploads_dir / session_id
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = upload_dir / filename
+
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="File audio vuoto.")
+        dest_path.write_bytes(content)
+
+        song_title = (title or "").strip() or Path(filename).stem.replace("_", " ").replace("-", " ").title()
+        job_id = _job_manager.submit_mixer_separation(
+            audio_path=dest_path,
+            title=song_title,
+            tier=tier,
+            auto_dereverb=auto_dereverb,
+            preset=preset,
+            session_id=session_id,
+        )
+        return {"job_id": job_id, "session_id": session_id}
+
+    @app.post("/api/mixer/from-project/{project_id}")
+    def mixer_from_project(
+        project_id: str,
+        tier: Optional[str] = Query(None),
+        auto_dereverb: bool = Query(False),
+    ) -> dict:
+        proj = _store.get(project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail=f"Progetto '{project_id}' non trovato.")
+        src = Path(proj.separated_tracks.source_path)
+        if not src.exists():
+            raise HTTPException(status_code=404, detail="File audio sorgente del progetto non trovato su disco.")
+
+        session_id = uuid.uuid4().hex[:12]
+        job_id = _job_manager.submit_mixer_separation(
+            audio_path=src,
+            title=proj.title,
+            tier=tier or proj.tier_used,
+            auto_dereverb=auto_dereverb,
+            preset="clean_demo",
+            session_id=session_id,
+            linked_project_id=project_id,
+        )
+        return {"job_id": job_id, "session_id": session_id}
+
+    @app.patch("/api/mixer/sessions/{session_id}/state")
+    def patch_mixer_state(session_id: str, state: MixerState) -> dict:
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+        sess.mixer_state = state
+        _mixer_store.save(sess)
+        return sess.model_dump()
+
+    @app.post("/api/mixer/sessions/{session_id}/dereverb")
+    def trigger_mixer_dereverb(
+        session_id: str,
+        req: Optional[MixerDereverbRequest] = None,
+    ) -> dict:
+        try:
+            job_id = _job_manager.submit_mixer_dereverb(
+                session_id=session_id,
+                stems_to_clean=req.stems if req else None,
+                tier=req.tier if req else None,
+            )
+            return {"job_id": job_id, "session_id": session_id}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.get("/api/mixer/sessions/{session_id}/stem/{stem_name}")
+    def stream_mixer_stem(
+        session_id: str,
+        stem_name: str,
+        dereverb: bool = Query(False),
+    ):
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+        key = stem_name.lower()
+        target_str: Optional[str] = None
+        if key == "original":
+            target_str = sess.source_audio
+        elif dereverb and key in sess.dereverbed_stems:
+            target_str = sess.dereverbed_stems[key]
+        else:
+            target_str = sess.stems.get(key)
+
+        if not target_str:
+            raise HTTPException(status_code=404, detail=f"Stem '{stem_name}' non disponibile")
+        target = Path(target_str)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"File stem non trovato su disco: {target.name}")
+        media_map = {
+            ".wav": "audio/wav",
+            ".mp3": "audio/mpeg",
+            ".flac": "audio/flac",
+            ".ogg": "audio/ogg",
+            ".m4a": "audio/mp4",
+        }
+        return FileResponse(
+            path=str(target),
+            media_type=media_map.get(target.suffix.lower(), "audio/wav"),
+            filename=target.name,
+        )
+
+    @app.post("/api/mixer/sessions/{session_id}/render-preview")
+    def render_mixer_preview(
+        session_id: str,
+        state: Optional[MixerState] = None,
+    ) -> dict:
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+        active_state = state or sess.mixer_state
+        if state is not None:
+            sess.mixer_state = state
+            _mixer_store.save(sess)
+
+        preview_path = _mixer_store.renders_dir / session_id / "preview_master.wav"
+        meta = render_mix(
+            stems=sess.stems,
+            mixer_state=active_state,
+            output_path=preview_path,
+            dereverbed_stems=sess.dereverbed_stems,
+            audio_format="wav",
+            sample_rate=sess.sample_rate,
+        )
+        meta["preview_url"] = f"/api/mixer/sessions/{session_id}/preview-audio"
+        return meta
+
+    @app.get("/api/mixer/sessions/{session_id}/preview-audio")
+    def stream_mixer_preview_audio(session_id: str):
+        preview_path = _mixer_store.renders_dir / session_id / "preview_master.wav"
+        if not preview_path.exists():
+            raise HTTPException(status_code=404, detail="Anteprima master non ancora renderizzata")
+        return FileResponse(path=str(preview_path), media_type="audio/wav", filename="preview_master.wav")
+
+    @app.post("/api/mixer/sessions/{session_id}/export")
+    def export_mixer_audio(session_id: str, req: MixerExportRequest):
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+        active_state = req.mixer_state or sess.mixer_state
+        if req.mixer_state is not None:
+            sess.mixer_state = req.mixer_state
+            _mixer_store.save(sess)
+
+        fmt = req.audio_format.lower().lstrip(".")
+        if fmt not in ("wav", "mp3", "flac"):
+            raise HTTPException(status_code=400, detail="Formato export non valido (usa wav, mp3, flac)")
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in sess.title) or session_id
+
+        with tempfile.TemporaryDirectory(prefix="ghepensai_mix_export_") as tmpdir:
+            tmp_root = Path(tmpdir)
+            if req.mode == "stems_zip":
+                zip_out = tmp_root / f"{safe_name}_stems.zip"
+                export_stems_zip(
+                    stems=sess.stems,
+                    mixer_state=active_state,
+                    zip_path=zip_out,
+                    dereverbed_stems=sess.dereverbed_stems,
+                    apply_dsp=req.apply_dsp,
+                    audio_format=fmt,
+                    sample_rate=sess.sample_rate,
+                )
+                data = zip_out.read_bytes()
+                return Response(
+                    content=data,
+                    media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{safe_name}_stems.zip"'},
+                )
+
+            exclude = req.exclude_stem if req.mode == "minus_one" else None
+            suffix = f"_no_{exclude}" if exclude else "_mix"
+            out_file = tmp_root / f"{safe_name}{suffix}.{fmt}"
+            render_mix(
+                stems=sess.stems,
+                mixer_state=active_state,
+                output_path=out_file,
+                dereverbed_stems=sess.dereverbed_stems,
+                exclude_stem=exclude,
+                audio_format=fmt,
+                sample_rate=sess.sample_rate,
+            )
+            data = out_file.read_bytes()
+            media_map = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}
+            return Response(
+                content=data,
+                media_type=media_map[fmt],
+                headers={"Content-Disposition": f'attachment; filename="{safe_name}{suffix}.{fmt}"'},
+            )
+
+    @app.post("/api/mixer/sessions/{session_id}/send-to-songbook")
+    def send_mixer_to_songbook(
+        session_id: str,
+        req: Optional[MixerToSongbookRequest] = None,
+    ) -> dict:
+        """
+        Flusso naturale Fase 1 (Mixer) -> Fase 2 (Canzoniere AI):
+        Renderizza il mix pulito/bilanciato in WAV (-14 LUFS) e avvia subito
+        la pipeline Canzoniere AI sul mix pulito!
+        """
+        sess = _mixer_store.get(session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+
+        r = req or MixerToSongbookRequest()
+        active_state = r.mixer_state or sess.mixer_state
+        if r.mixer_state is not None:
+            sess.mixer_state = r.mixer_state
+
+        project_id = uuid.uuid4().hex[:12]
+        upload_dir = _store.uploads_dir / project_id
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in (r.title or sess.title)) or session_id
+        mixed_wav = upload_dir / f"{safe_name}_mixed.wav"
+
+        render_mix(
+            stems=sess.stems,
+            mixer_state=active_state,
+            output_path=mixed_wav,
+            dereverbed_stems=sess.dereverbed_stems,
+            audio_format="wav",
+            sample_rate=sess.sample_rate,
+        )
+
+        clean_lang = (r.language or "").strip().lower()
+        clean_lang_opt = None if clean_lang in ("", "auto", "auto-detection") else clean_lang
+
+        job_id = _job_manager.submit_analysis(
+            audio_path=mixed_wav,
+            title=(r.title or "").strip() or sess.title,
+            language=clean_lang_opt,
+            tier=r.tier or sess.tier_used,
+            chord_vocab_mode=r.chord_vocab_mode,
+            snap_tolerance_ms=r.snap_tolerance_ms,
+            custom_lyrics=r.custom_lyrics,
+            use_lrclib=r.use_lrclib,
+            project_id=project_id,
+        )
+        sess.linked_project_id = project_id
+        _mixer_store.save(sess)
+        return {"job_id": job_id, "project_id": project_id, "session_id": session_id}
 
     # ── 8. Serve Compiled React SPA (`frontend/dist`) ─────────────────────
 

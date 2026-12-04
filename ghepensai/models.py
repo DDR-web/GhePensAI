@@ -247,7 +247,26 @@ class MixerState(BaseModel):
 
     preset: str = Field(default="clean_demo")
     target_lufs: float = Field(default=-14.0, ge=-24.0, le=-6.0)
+    room_cleanup: bool = False
+    master_gain_db: float = Field(default=0.0, ge=-24.0, le=12.0)
     channels: dict[str, StemChannelState] = Field(default_factory=dict)
+
+
+class MixerSession(BaseModel):
+    """Sessione persistita del Sala Prove Mini-Mixer (6-stem + De-Reverb + stato DSP)."""
+
+    session_id: str
+    title: str
+    created_at: str
+    source_audio: str
+    duration_seconds: float = Field(..., gt=0.0)
+    sample_rate: int = Field(default=44100, gt=0)
+    tier_used: str = "studio"
+    separation_engine: str = "bs_roformer_6s"
+    stems: dict[str, str] = Field(default_factory=dict)
+    dereverbed_stems: dict[str, str] = Field(default_factory=dict)
+    mixer_state: MixerState = Field(default_factory=MixerState)
+    linked_project_id: Optional[str] = None
 
 
 class InstrumentScoreMeta(BaseModel):
