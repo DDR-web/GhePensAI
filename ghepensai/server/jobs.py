@@ -229,7 +229,7 @@ class PipelineJobManager:
                 phase="separation",
                 progress=0.05,
                 message="Fase 1/5 — Caricamento audio e separazione 2-stem AI...",
-                log_line=f"Avvio GhePensAI v3.0 [Tier={resolved_tier.value.upper()}] su {audio_path.name}",
+                log_line=f"Avvio GhePensAI {config.VERSION} [Tier={resolved_tier.value.upper()}] su {audio_path.name}",
             )
 
             # ── FASE 1: Load Audio + Smart 2-Stem Separation ──────────────

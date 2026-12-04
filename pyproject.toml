@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "3.0.0"
-description = "GhePensAI Studio 3.0 — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
+version = "0.3.0b0"
+description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

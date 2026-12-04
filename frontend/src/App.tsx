@@ -249,7 +249,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="text-base font-black tracking-tight text-white">GhePensAI Studio</span>
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300]">
-                {sysInfo?.version || 'v3.0.0'}
+                {sysInfo?.version || 'v0.3.0-beta'}
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">

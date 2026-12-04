@@ -253,7 +253,7 @@ class StructureDetector:
         return groups
 
     @staticmethod
-    def _detect_recurring_lyric_lines(lines: list[AlignedLine], sim_thresh: float = 0.78) -> list[bool]:
+    def _detect_recurring_lyric_lines(lines: list[AlignedLine], sim_thresh: float = 0.72) -> list[bool]:
         """Individua quali righe cantate si ripetono in punti diversi del brano (ritornello/refrain)."""
         import difflib
         import re as _re
@@ -261,12 +261,16 @@ class StructureDetector:
         n = len(lines)
         flags = [False] * n
         norm_texts: list[str] = []
+        token_sets: list[set[str]] = []
         for ln in lines:
             txt = ln.clean_line_text.strip()
             if not txt or txt.startswith("["):
                 norm_texts.append("")
+                token_sets.append(set())
             else:
-                norm_texts.append(_re.sub(r"[^a-z0-9àèéìòùü\s]", "", txt.lower()).strip())
+                cleaned = _re.sub(r"[^a-z0-9àèéìòùü\s]", "", txt.lower()).strip()
+                norm_texts.append(cleaned)
+                token_sets.append(set(cleaned.split()))
 
         for i in range(n):
             if len(norm_texts[i]) < 6:
@@ -274,13 +278,29 @@ class StructureDetector:
             for j in range(i + 2, n):
                 if len(norm_texts[j]) < 6:
                     continue
-                # Deve trovarsi a distanza temporale >= 8s o separata da almeno 2 righe
+                # Deve trovarsi a distanza temporale >= 6s o separata da almeno 3 righe
                 if abs(lines[j].start_time - lines[i].start_time) < 6.0 and (j - i) < 3:
                     continue
                 ratio = difflib.SequenceMatcher(None, norm_texts[i], norm_texts[j]).ratio()
-                if ratio >= sim_thresh:
+                matched = ratio >= sim_thresh
+                if not matched and len(token_sets[i]) >= 3 and len(token_sets[j]) >= 3:
+                    inter = len(token_sets[i] & token_sets[j])
+                    union = len(token_sets[i] | token_sets[j])
+                    if union > 0 and (inter / union) >= 0.68:
+                        matched = True
+                if matched:
                     flags[i] = True
                     flags[j] = True
+
+        # Bridge smoothing: se una singola riga cantata (non strumentale) è circondata
+        # da righe ricorrenti contigue (gap < 1.8s), appartiene allo stesso ritornello.
+        for i in range(1, n - 1):
+            if not flags[i] and flags[i - 1] and flags[i + 1] and norm_texts[i]:
+                gap_prev = lines[i].start_time - lines[i - 1].end_time
+                gap_next = lines[i + 1].start_time - lines[i].end_time
+                if gap_prev < 1.8 and gap_next < 1.8:
+                    flags[i] = True
+
         return flags
 
     @staticmethod
@@ -455,7 +475,8 @@ class StructureDetector:
                 for s in stanzas_hints:
                     if s["tag"] == "LIKELY_CHORUS":
                         overlap = max(0.0, min(g_end, s["end"]) - max(g_start, s["start"]))
-                        if overlap > 0.5:
+                        contained = g_start >= s["start"] - 0.1 and g_end <= s["end"] + 0.1
+                        if overlap > 0.2 or contained:
                             is_chorus = True
                             break
 
@@ -518,6 +539,22 @@ class StructureDetector:
                 labels[0] = "Intro"
 
         for i, (cluster_id, label) in enumerate(zip(cluster_ids, labels)):
+            group = groups[i]
+            has_lyrics = any(
+                line.line_text and not line.line_text.startswith("[")
+                for line in group
+            )
+            if not has_lyrics:
+                raw_marker = group[0].line_text if group else ""
+                if i == 0:
+                    labels[i] = "Intro"
+                elif i == len(labels) - 1 or "Outro" in raw_marker:
+                    labels[i] = "Outro"
+                elif "[Assolo]" in raw_marker:
+                    labels[i] = "Assolo"
+                else:
+                    labels[i] = "Strumentale"
+                continue
             if counts[cluster_id] == 1 and 0 < i < len(labels) - 1:
                 if label not in ("Intro",):
                     labels[i] = "Ponte"
@@ -920,12 +957,22 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
         if not aligned_lines:
             return [], ""
 
+        recurring_flags = StructureDetector._detect_recurring_lyric_lines(aligned_lines)
         stanzas: list[dict] = []
         current_lines: list[AlignedLine] = [aligned_lines[0]]
 
-        for prev, curr in zip(aligned_lines, aligned_lines[1:]):
+        for idx in range(1, len(aligned_lines)):
+            prev = aligned_lines[idx - 1]
+            curr = aligned_lines[idx]
             gap = curr.start_time - prev.end_time
-            if gap > 1.8 or curr.line_text.strip().startswith("["):
+            prev_instr = prev.line_text.strip().startswith("[")
+            curr_instr = curr.line_text.strip().startswith("[")
+            rec_flip = (
+                not prev_instr
+                and not curr_instr
+                and recurring_flags[idx] != recurring_flags[idx - 1]
+            )
+            if gap > 1.8 or prev_instr or curr_instr or rec_flip:
                 if current_lines:
                     stanzas.append({
                         "start": current_lines[0].start_time,
@@ -946,6 +993,7 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
             block_text = "\n".join(l.line_text for l in s["lines"])
             words = cls._clean_lyric_words(block_text)
             s["words"] = words
+            s["word_set"] = set(words)
             s["cleaned_text"] = " ".join(words)
             s["word_count"] = len(words)
             s["tag"] = "UNKNOWN"
@@ -957,11 +1005,17 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
                 si, sj = stanzas[i], stanzas[j]
                 if si["word_count"] >= 2 and sj["word_count"] >= 2:
                     ratio = SequenceMatcher(None, si["cleaned_text"], sj["cleaned_text"]).ratio()
-                    if ratio >= 0.60:
+                    jaccard = 0.0
+                    if si["word_count"] >= 3 and sj["word_count"] >= 3:
+                        union = len(si["word_set"] | sj["word_set"])
+                        if union > 0:
+                            jaccard = len(si["word_set"] & sj["word_set"]) / union
+                    score = max(ratio, jaccard)
+                    if ratio >= 0.55 or jaccard >= 0.52:
                         si["tag"] = "LIKELY_CHORUS"
                         sj["tag"] = "LIKELY_CHORUS"
-                        si["matches"].append((j, ratio))
-                        sj["matches"].append((i, ratio))
+                        si["matches"].append((j, score))
+                        sj["matches"].append((i, score))
 
         for s in stanzas:
             if s["tag"] == "UNKNOWN":

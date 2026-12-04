@@ -1,6 +1,6 @@
 """
-GhePensAI — Configurazione Globale (v3.0.0)
-===========================================
+GhePensAI — Configurazione Globale (v0.3.0-beta)
+================================================
 Parametri centralizzati per tutti i moduli della pipeline 100% locale.
 """
 
@@ -14,7 +14,7 @@ from ghepensai.hardware import HardwareBackendManager
 
 load_dotenv()
 
-VERSION = "v3.0.0"
+VERSION = "v0.3.0-beta"
 APP_NAME = "GhePensAI Studio"
 
 # ---------------------------------------------------------------------------

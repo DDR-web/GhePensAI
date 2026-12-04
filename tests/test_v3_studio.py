@@ -337,6 +337,78 @@ class TestStructureAndChordPro:
                 assert "Born and raised by those who praise" not in texts
                 assert "Destruction leads to a rough road" not in texts
 
+    def test_continuous_verse_to_chorus_detects_ritornello(self):
+        """Anche senza pause >1.8s tra strofa e ritornello (es. pop/rap italiano), rileva Ritornello."""
+        lines = [
+            AlignedLine(line_text="Cammino da solo per le strade di Milano", start_time=0.0, end_time=3.5, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Con la pioggia che cade piano sul mio viso", start_time=3.8, end_time=7.2, chords_above=["C", "G"], chord_positions=[0, 20]),
+            # Ritornello attaccato a soli 0.4s di pausa e con gli stessi accordi!
+            AlignedLine(line_text="Ma noi siamo ancora qui sotto questo cielo", start_time=7.6, end_time=11.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Gridiamo forte insieme fino a domattina", start_time=11.3, end_time=14.8, chords_above=["C", "G"], chord_positions=[0, 20]),
+            # Seconda strofa (pausa 0.5s)
+            AlignedLine(line_text="Ricordo quando eravamo ragazzi in cortile", start_time=15.3, end_time=18.8, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Sognavamo di cambiare tutto quanto il mondo", start_time=19.1, end_time=22.5, chords_above=["C", "G"], chord_positions=[0, 20]),
+            # Secondo ritornello (piccola variazione ASR su una parola)
+            AlignedLine(line_text="Ma noi siamo ancora qui sotto questo cielo", start_time=22.9, end_time=26.3, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Gridiamo forte insieme fino a mattina", start_time=26.6, end_time=30.0, chords_above=["C", "G"], chord_positions=[0, 20]),
+        ]
+        tl = ChordTimeline(events=[], bpm=120.0, estimated_key="Am", duration_seconds=30.0)
+        sheet = StructureDetector(StructureConfig()).detect(
+            aligned_lines=lines,
+            chord_timeline=tl,
+            bpm=120.0,
+            title="Test Pop IT",
+            duration_seconds=30.0,
+        )
+        labels = [s.label for s in sheet.sections]
+        assert labels.count("Ritornello") == 2, f"Expected 2 Ritornello sections, got {labels}"
+        assert any(lbl.startswith("Strofa") for lbl in labels)
+
+    def test_asr_chunking_and_adaptive_rehearsal_gate(self, tmp_path: Path):
+        import soundfile as sf
+        from ghepensai.transcriber.qwen_asr_adapter import (
+            ASR_CHUNK_THRESHOLD_SEC,
+            MAX_ASR_CHUNK_SEC,
+            filter_silent_vocal_words,
+            find_silence_chunk_boundaries,
+        )
+
+        # 1. File da 110s -> deve essere spezzato in 2 chunk con soglia ASR (90s)
+        sr = 8000
+        dur = 110.0
+        sig = np.full(int(sr * dur), 0.1, dtype=np.float32)
+        # Inserisci un silenzio netto intorno a 65s
+        sig[int(64.0 * sr) : int(66.0 * sr)] = 0.0
+        wav_long = tmp_path / "rehearsal_long.wav"
+        sf.write(str(wav_long), sig, sr)
+        chunks = find_silence_chunk_boundaries(
+            wav_long,
+            max_chunk_sec=MAX_ASR_CHUNK_SEC,
+            threshold_sec=ASR_CHUNK_THRESHOLD_SEC,
+        )
+        assert len(chunks) == 2
+        assert 63.5 <= chunks[0][1] <= 66.5
+
+        # 2. Gate adattivo: preserva cantato piano (-52 dBFS) in registrazione sala prove
+        # ma scarta comunque parole fantasma nel silenzio assoluto (-90 dBFS)
+        sig_q = np.zeros(int(sr * 4.0), dtype=np.float32)
+        # 0-1s: voce forte (-18 dBFS ~ 0.125)
+        sig_q[: sr] = 0.125 * np.sin(2 * np.pi * 300 * np.linspace(0, 1, sr, dtype=np.float32))
+        # 1-2s: voce piano sala prove (-52 dBFS ~ 0.0025)
+        sig_q[sr : 2 * sr] = 0.0025 * np.sin(2 * np.pi * 300 * np.linspace(0, 1, sr, dtype=np.float32))
+        # 2-4s: silenzio puro
+        wav_q = tmp_path / "rehearsal_quiet.wav"
+        sf.write(str(wav_q), sig_q, sr)
+        words = [
+            WordEvent(start_time=0.1, end_time=0.8, text="Forte"),
+            WordEvent(start_time=1.1, end_time=1.8, text="Piano"),
+            WordEvent(start_time=2.5, end_time=3.2, text="Fantasma"),
+        ]
+        kept = [w.text for w in filter_silent_vocal_words(words, wav_q)]
+        assert "Forte" in kept
+        assert "Piano" in kept
+        assert "Fantasma" not in kept
+
     def test_chordpro_renderer_output(self, tmp_path: Path):
         proj = _build_sample_project(tmp_path)
         cho = ChordProRenderer().render(proj.song_sheet)

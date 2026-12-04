@@ -477,7 +477,7 @@ def process(
 def check() -> None:
     """Verifica dipendenze v3.0, profilo hardware Auto-Tier e cache modelli AI."""
     _print_banner()
-    console.print(Rule(title="[bold yellow]  DIPENDENZE STUDIO v3.0  [/bold yellow]", style="dim yellow"))
+    console.print(Rule(title=f"[bold yellow]  DIPENDENZE STUDIO {config.VERSION}  [/bold yellow]", style="dim yellow"))
     console.print()
 
     deps: list[tuple[str, str, str]] = [
@@ -547,7 +547,7 @@ def check() -> None:
         f"  Frontend Studio Build: {'[bold green]PRONTO[/bold green]' if dist_ok else '[yellow]Non compilato (esegui npm run build in frontend/)[/yellow]'}"
     )
     if all_ok:
-        console.print("\n[bold green]Tutte le dipendenze Studio v3.0 sono presenti.[/bold green]\n")
+        console.print(f"\n[bold green]Tutte le dipendenze Studio {config.VERSION} sono presenti.[/bold green]\n")
 
 
 @app.command(name="version")

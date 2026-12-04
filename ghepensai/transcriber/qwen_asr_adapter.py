@@ -97,6 +97,10 @@ _STOPWORDS: dict[str, frozenset[str]] = {
 MAX_ALIGNER_CHUNK_SEC = 240.0
 LONG_AUDIO_THRESHOLD_SEC = 260.0
 
+# Finestra ottimale per ASR cantato (evita early-EOS e pezzi saltati su brani lunghi / sala prove)
+MAX_ASR_CHUNK_SEC = 75.0
+ASR_CHUNK_THRESHOLD_SEC = 90.0
+
 
 def _ensure_qwen_asr_compat() -> None:
     """Stub leggero di `nagisa` su Linux per permettere l'import di `qwen_asr`."""
@@ -149,11 +153,13 @@ def detect_language_from_text(text: str, explicit_lang: Optional[str] = None) ->
 def filter_silent_vocal_words(
     words: list[WordEvent],
     vocals_path: str | Path,
-    silence_db_threshold: float = -48.0,
+    silence_db_threshold: float = -56.0,
 ) -> list[WordEvent]:
     """
-    Vocal RMS Silence Gate: scarta parole fantasma emesse dall'ASR in intervalli
-    in cui la traccia `vocals.wav` è praticamente muta (`< -48 dBFS`).
+    Vocal RMS Silence Gate adattivo: scarta parole fantasma emesse dall'ASR in
+    intervalli in cui la traccia `vocals.wav` è praticamente muta, adattando la
+    soglia al livello RMS della registrazione (così non taglia mai parti cantate
+    piano nelle registrazioni da sala prove).
     """
     if not words:
         return words
@@ -163,13 +169,26 @@ def filter_silent_vocal_words(
     try:
         sig, sr = sf.read(str(p), dtype="float32", always_2d=True)
         mono = sig.mean(axis=1) if sig.shape[1] > 1 else sig[:, 0]
-        if len(mono) == 0 or float(np.max(np.abs(mono))) < 1e-6:
+        peak = float(np.max(np.abs(mono))) if len(mono) > 0 else 0.0
+        if len(mono) == 0 or peak < 1e-6:
             # File sintetico interamente silenzioso (es. test unitari): non filtrare tutto
             return words
     except Exception:
         return words
 
-    lin_thresh = 10.0 ** (silence_db_threshold / 20.0)
+    # Calcola soglia adattiva: su tracce registrate basse (sala prove) abbassa la soglia
+    # fino a -64 dBFS rispetto al 95° percentile dell'energia vocale.
+    win = max(1, int(sr * 0.25))
+    n_wins = len(mono) // win
+    effective_db = silence_db_threshold
+    if n_wins >= 4:
+        frame_rms = np.sqrt(np.mean(mono[: n_wins * win].reshape(n_wins, win) ** 2, axis=1))
+        active = frame_rms[frame_rms > 1e-5]
+        if len(active) > 0:
+            p95_db = float(20.0 * np.log10(max(float(np.percentile(active, 95)), 1e-6)))
+            effective_db = max(-64.0, min(silence_db_threshold, p95_db - 38.0))
+
+    lin_thresh = 10.0 ** (effective_db / 20.0)
     kept: list[WordEvent] = []
     n_samples = len(mono)
     for w in words:
@@ -191,14 +210,16 @@ def filter_silent_vocal_words(
 def find_silence_chunk_boundaries(
     vocals_path: str | Path,
     max_chunk_sec: float = MAX_ALIGNER_CHUNK_SEC,
+    threshold_sec: Optional[float] = None,
 ) -> list[tuple[float, float]]:
     """
-    Suddivide un file audio lungo (> 260s) in finestre `<= max_chunk_sec` tagliando
+    Suddivide un file audio lungo in finestre `<= max_chunk_sec` tagliando
     in corrispondenza dei minimi di energia RMS (silenzio/pausa tra strofe).
     """
     info = sf.info(str(vocals_path))
     total_dur = float(info.duration)
-    if total_dur <= LONG_AUDIO_THRESHOLD_SEC:
+    limit = threshold_sec if threshold_sec is not None else max(max_chunk_sec + 15.0, LONG_AUDIO_THRESHOLD_SEC if max_chunk_sec >= MAX_ALIGNER_CHUNK_SEC else max_chunk_sec + 15.0)
+    if total_dur <= limit:
         return [(0.0, total_dur)]
 
     sig, sr = sf.read(str(vocals_path), dtype="float32", always_2d=True)
@@ -212,12 +233,14 @@ def find_silence_chunk_boundaries(
     trimmed = mono[: n_wins * win].reshape(n_wins, win)
     rms = np.sqrt(np.mean(trimmed * trimmed, axis=1))
 
+    search_back = min(35.0, max(12.0, max_chunk_sec * 0.35))
+    min_chunk = min(30.0, max_chunk_sec * 0.4)
     chunks: list[tuple[float, float]] = []
     cur_start = 0.0
-    while cur_start + LONG_AUDIO_THRESHOLD_SEC < total_dur:
+    while cur_start + limit < total_dur:
         target = cur_start + max_chunk_sec
-        # Cerca il punto più silenzioso nella finestra [target - 35s, target]
-        w_lo = max(int((cur_start + 30.0) / 0.25), int((target - 35.0) / 0.25))
+        # Cerca il punto più silenzioso nella finestra [target - search_back, target]
+        w_lo = max(int((cur_start + min_chunk) / 0.25), int((target - search_back) / 0.25))
         w_hi = min(n_wins - 1, int(target / 0.25))
         if w_hi > w_lo:
             best_w = w_lo + int(np.argmin(rms[w_lo : w_hi + 1]))
@@ -401,7 +424,11 @@ class Qwen3ASRAdapter:
             )
 
         qwen_lang = _ISO_TO_QWEN_LANG.get(language.lower()) if language else None
-        chunks = find_silence_chunk_boundaries(vocals_path)
+        chunks = find_silence_chunk_boundaries(
+            vocals_path,
+            max_chunk_sec=MAX_ASR_CHUNK_SEC,
+            threshold_sec=ASR_CHUNK_THRESHOLD_SEC,
+        )
 
         all_words: list[WordEvent] = []
         raw_parts: list[str] = []
