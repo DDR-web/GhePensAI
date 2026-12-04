@@ -1,28 +1,15 @@
 """
-GhePensAI — CLI Entry Point
-============================
-Orchestratore della pipeline completa (Fasi 1-5) via Typer + Rich.
-
+GhePensAI Studio v3.0 — CLI Entry Point
+=======================================
 Comandi:
-  ghepensai process AUDIO_FILE   Processa un file audio, genera il canzoniere .md
-  ghepensai check                Verifica le dipendenze installate e LM Studio
+  ghepensai studio               Avvia GhePensAI Studio (FastAPI + Finestra App locale)
+  ghepensai process AUDIO_FILE   Elabora un file audio in 100% locale -> .md, .pdf, .cho
+  ghepensai check                Verifica dipendenze v3.0, GPU/Tier e cache Modelli AI
   ghepensai version              Mostra la versione
-
-Uso rapido:
-  ghepensai process sala_prove.mp3
-  ghepensai process registrazione.wav -o canzoniere.md --llm
-  ghepensai process audio.mp3 --lang it --title "La nostra canzone" --verbose
-  ghepensai check
 """
 
 from __future__ import annotations
 
-# ---------------------------------------------------------------------------
-# PRIMO BLOCCO: fix encoding Windows PRIMA di qualsiasi import che produca
-# output (Rich, Typer, ecc.).  Su Windows il terminale cp1252 non regge
-# i caratteri Unicode dei box-drawing di Rich.  Reconfiguriamo stdout/stderr
-# a UTF-8 in modo che l'intero processo usi la codifica corretta.
-# ---------------------------------------------------------------------------
 import sys as _sys
 
 if _sys.platform == "win32":
@@ -34,14 +21,16 @@ if _sys.platform == "win32":
     except (AttributeError, OSError):
         pass
 
-# ---------------------------------------------------------------------------
-# Import standard (leggeri — nessuna dipendenza ML)
-# ---------------------------------------------------------------------------
 import importlib
-import json
 import logging
 import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
 import urllib.request
+import webbrowser
 from pathlib import Path
 from time import perf_counter
 from typing import Optional
@@ -56,70 +45,49 @@ from rich.table import Table
 from typing_extensions import Annotated
 
 from ghepensai import config
+from ghepensai.hardware import HardwareBackendManager
 
-# ---------------------------------------------------------------------------
-# Console — legacy_windows=False forza ANSI invece del renderer Win32 cp1252
-# ---------------------------------------------------------------------------
 console = Console(highlight=True, legacy_windows=False)
 
-# ---------------------------------------------------------------------------
-# Typer app — NESSUN emoji/Unicode nella stringa help (Typer usa il suo
-# renderer interno che potrebbe ancora usare cp1252 sul vecchio PowerShell)
-# ---------------------------------------------------------------------------
 app = typer.Typer(
     name="ghepensai",
     help=(
-        "GhePensAI - Generatore automatico di canzonieri musicali.\n\n"
-        "Elabora registrazioni audio (MP3/WAV) da sala prove e produce\n"
-        "un canzoniere .md con BPM, sezioni e accordi allineati al testo."
+        "GhePensAI Studio 3.0 - Suite musicale AI 100% locale.\n\n"
+        "Genera canzonieri multilingua (.md, .pdf, .cho) con accordi neurali BTC 170+\n"
+        "allineati alla sillaba, oppure avvia l'interfaccia Studio locale."
     ),
     add_completion=False,
-    rich_markup_mode=None,   # disabilita il markup Rich nel help di Typer
+    rich_markup_mode=None,
     no_args_is_help=True,
 )
 
 _VERSION = config.VERSION.lstrip("v")
 
-# ---------------------------------------------------------------------------
-# Banner ASCII grande (sicuro su Windows)
-# ---------------------------------------------------------------------------
 _BANNER = r"""
-  ____ _   _ _____ ____  _____ _   _ ____    _    ___ 
+  ____ _   _ _____ ____  _____ _   _ ____    _    ___
  / ___| | | | ____|  _ \| ____| \ | / ___|  / \  |_ _|
-| |  _| |_| |  _| | |_) |  _| |  \| \___ \ / _ \  | | 
-| |_| |  _  | |___|  __/| |___| |\  |___) / ___ \ | | 
+| |  _| |_| |  _| | |_) |  _| |  \| \___ \ / _ \  | |
+| |_| |  _  | |___|  __/| |___| |\  |___) / ___ \ | |
  \____|_| |_|_____|_|   |_____|_| \_|____/_/   \_\___|
 """
-_LINE = "\u2500" * 56   # linea orizzontale Unicode sicura su UTF-8
-
-
-# ===========================================================================
-# Helpers
-# ===========================================================================
+_LINE = "\u2500" * 56
 
 
 def _print_banner() -> None:
-    """Header con scritta grande ASCII GHEPENSAI + em-dash line in giallo."""
+    hw = config.HW_PROFILE
+    tier_lbl = (hw.tier.value if hw.tier else "portable").upper()
     console.print()
     console.print(f"[bold yellow]{_BANNER}[/bold yellow]")
+    console.print(f"  [dim yellow]{_LINE}[/dim yellow]  [dim white]v{_VERSION}[/dim white]")
+    console.print("  [bold white]GhePensAI Studio — Canzonieri AI 100% Locali[/bold white]")
     console.print(
-        f"  [dim yellow]{_LINE}[/dim yellow]  "
-        f"[dim white]v{_VERSION}[/dim white]"
+        "  [dim]Mel-Band RoFormer 2-Stem  \u00b7  Beat This!  \u00b7  Neural BTC 170+  \u00b7  Qwen3-ASR[/dim]"
     )
-    console.print(
-        "  [bold white]Generatore automatico di canzonieri musicali[/bold white]"
-    )
-    console.print(
-        "  [dim]htdemucs_6s  \u00b7  Beat This!  \u00b7  BTC Chords  \u00b7  Qwen3-ASR / Whisper  \u00b7  LRCLIB[/dim]"
-    )
-    console.print(
-        f"  [bold cyan]\u26a1 {config.HW_PROFILE.short_badge}[/bold cyan]"
-    )
+    console.print(f"  [bold cyan]\u26a1 {hw.short_badge}  [Tier: {tier_lbl}][/bold cyan]")
     console.print()
 
 
 def _fmt_sec(sec: float) -> str:
-    """Secondi -> stringa leggibile (es. 142.3 -> '2m 22s', 8.1 -> '8.1s')."""
     if sec < 60:
         return f"{sec:.1f}s"
     m, s = int(sec // 60), int(sec % 60)
@@ -127,18 +95,16 @@ def _fmt_sec(sec: float) -> str:
 
 
 def _rtf_label(rtf: float) -> str:
-    """Commento colorato sul Real-Time Factor."""
     if rtf < 0.5:
         return f"[bold green]{rtf:.2f}x[/bold green]  (molto piu' veloce del real-time)"
     if rtf < 1.0:
         return f"[green]{rtf:.2f}x[/green]  (piu' veloce del real-time)"
     if rtf < 2.0:
         return f"[yellow]{rtf:.2f}x[/yellow]  (piu' lento del real-time)"
-    return f"[red]{rtf:.2f}x[/red]  (significativamente piu' lento)"
+    return f"[red]{rtf:.2f}x[/red]  (lento — prova --tier portable)"
 
 
 def _unique_chords(labels: list[str], max_show: int = 10) -> str:
-    """Lista de-duplicata degli accordi in ordine di prima apparizione."""
     seen: list[str] = []
     for c in labels:
         if c and c != "N" and not c.startswith("[") and c not in seen:
@@ -148,7 +114,6 @@ def _unique_chords(labels: list[str], max_show: int = 10) -> str:
 
 
 def _section_summary(sections) -> str:
-    """Struttura compatta: 'Intro - Strofa A x2 - Ritornello x2'."""
     parts = []
     for s in sections:
         suffix = f" x{s.repeat_count}" if s.repeat_count > 1 else ""
@@ -157,78 +122,108 @@ def _section_summary(sections) -> str:
 
 
 def _strip_markup(text: str) -> str:
-    """Rimuove i tag Rich Markup per uso in contesti plain-text."""
     return re.sub(r"\[/?[a-zA-Z_ #0-9]*\]", "", text)
 
 
-def _build_summary_table(
-    *,
-    title: str,
-    bpm: float,
-    key: str,
-    language: str,
-    lang_prob: float,
-    chords_str: str,
-    n_words: int,
-    sections_str: str,
-    output_path: Path,
-    pdf_path: Path,
-    timings: dict[str, float],
-    audio_dur: float,
-    lyrics_source: str = "asr",
-) -> Table:
-    """
-    Costruisce la tabella Rich del riepilogo finale con metadati e tempi.
+def _find_free_port(host: str, preferred_port: int) -> int:
+    for p in range(preferred_port, preferred_port + 25):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, p))
+                return p
+            except OSError:
+                continue
+    return preferred_port
 
-    Layout:
-      Blocco 1 — metadati del brano (BPM, tonalita', lingua, accordi, struttura)
-      Blocco 2 — tempi per fase + totale
-      Blocco 3 — RTF con badge colorato
-    """
-    total_time = sum(timings.values())
-    rtf        = total_time / max(audio_dur, 1.0)
 
-    tbl = Table(
-        title=None,
-        box=box.SQUARE,
-        show_header=True,
-        header_style="bold yellow",
-        border_style="dim yellow",
-        expand=False,
-        padding=(0, 2),
+def _open_studio_window(url: str) -> None:
+    """Apre una finestra App dedicata senza barre browser se disponibile, altrimenti browser."""
+    browser_bins = (
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "brave-browser",
+        "microsoft-edge",
+        "msedge",
     )
-    tbl.add_column("METADATO",  style="yellow", no_wrap=True, min_width=24)
-    tbl.add_column("VALORE",    style="white",               min_width=34)
-
-    # ── Metadati brano ──────────────────────────────────────────────────
-    tbl.add_row("Titolo",            title)
-    tbl.add_row("BPM",               f"{bpm:.0f}")
-    tbl.add_row("Tonalita'",         key or "?")
-    tbl.add_row("Lingua",            f"{language.upper()}  ({lang_prob:.2f})")
-    tbl.add_row("Sorgente testo",    lyrics_source.upper())
-    tbl.add_row("Accordi rilevati",  chords_str or "-")
-    tbl.add_row("Parole trascritte", str(n_words))
-    tbl.add_row("Struttura",         _strip_markup(sections_str))
-    tbl.add_row("File Markdown",     str(output_path.name))
-    tbl.add_row("File PDF",          str(pdf_path.name))
-
-    tbl.add_section()
-
-    # ── Tempi per fase ──────────────────────────────────────────────────
-    for phase, sec in timings.items():
-        tbl.add_row(f"  {phase}", _fmt_sec(sec))
-    tbl.add_row("  [bold white]TOTALE[/bold white]", f"[bold white]{_fmt_sec(total_time)}[/bold white]")
-
-    tbl.add_section()
-
-    # ── RTF ──────────────────────────────────────────────────────────
-    tbl.add_row("RTF (Real-Time Factor)", _rtf_label(rtf))
-
-    return tbl
+    for exe in browser_bins:
+        resolved = shutil.which(exe)
+        if resolved:
+            try:
+                subprocess.Popen(
+                    [resolved, f"--app={url}", "--window-size=1440,920"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+            except Exception:
+                pass
+    webbrowser.open(url)
 
 
 # ===========================================================================
-# Comando: process
+# Comando: studio (e alias gui)
+# ===========================================================================
+
+
+@app.command(name="studio")
+def studio(
+    host: Annotated[str, typer.Option("--host", help="Indirizzo locale di bind.")] = config.STUDIO_HOST,
+    port: Annotated[int, typer.Option("--port", "-p", help="Porta HTTP locale.")] = config.STUDIO_PORT,
+    no_open: Annotated[bool, typer.Option("--no-open", help="Avvia il server senza aprire la finestra.")] = False,
+) -> None:
+    """Avvia GhePensAI Studio 3.0 (Backend FastAPI locale + App React)."""
+    _print_banner()
+    actual_port = _find_free_port(host, port)
+    url = f"http://{host}:{actual_port}"
+
+    dist_index = config.PROJECT_ROOT / "frontend" / "dist" / "index.html"
+    if not dist_index.exists():
+        console.print(
+            "[yellow]Attenzione:[/yellow] frontend/dist non trovato. "
+            "Compila la UI con `cd frontend && npm run build` oppure usa Vite in dev."
+        )
+
+    console.print(f"  [bold green]Studio URL:[/bold green]  [bold white]{url}[/bold white]")
+    console.print("  [dim]Premi Ctrl+C per arrestare il server locale.[/dim]\n")
+
+    if not no_open:
+        def _wait_and_launch() -> None:
+            health_url = f"{url}/api/system/info"
+            for _ in range(40):
+                try:
+                    with urllib.request.urlopen(health_url, timeout=1.0) as resp:
+                        if resp.status == 200:
+                            break
+                except Exception:
+                    time.sleep(0.25)
+            _open_studio_window(url)
+
+        threading.Thread(target=_wait_and_launch, daemon=True).start()
+
+    import uvicorn
+
+    uvicorn.run(
+        "ghepensai.server.app:app",
+        host=host,
+        port=actual_port,
+        log_level="warning",
+    )
+
+
+@app.command(name="gui")
+def gui(
+    host: str = config.STUDIO_HOST,
+    port: int = config.STUDIO_PORT,
+    no_open: bool = False,
+) -> None:
+    """Alias per `ghepensai studio`."""
+    studio(host=host, port=port, no_open=no_open)
+
+
+# ===========================================================================
+# Comando: process (Pipeline v3.0 100% Locale)
 # ===========================================================================
 
 
@@ -236,69 +231,62 @@ def _build_summary_table(
 def process(
     audio_file: Annotated[
         Path,
-        typer.Argument(help="File audio da elaborare (MP3, WAV, FLAC, M4A...)"),
+        typer.Argument(help="File audio da elaborare (MP3, WAV, FLAC, M4A, OGG...)"),
     ],
     output: Annotated[
         Optional[Path],
-        typer.Option("--output", "-o", help="Percorso output Markdown. Default: {stem}_canzoniere.md"),
+        typer.Option("--output", "-o", help="Percorso output Markdown. Default: {stem}.md"),
     ] = None,
     lang: Annotated[
         Optional[str],
-        typer.Option("--lang", "--language", "-l", help="Codice lingua ISO 639-1 (default: auto-detection)."),
+        typer.Option("--lang", "--language", "-l", help="Codice lingua ISO 639-1 (default: auto-detection reale)."),
     ] = None,
     title: Annotated[
         Optional[str],
         typer.Option("--title", "-t", help="Titolo del brano. Default: nome del file."),
     ] = None,
-    llm: Annotated[
-        bool,
-        typer.Option("--llm/--no-llm", help="Abilita/disabilita il refinement LM Studio."),
-    ] = False,
-    llm_model: Annotated[
+    tier: Annotated[
         str,
-        typer.Option("--llm-model", help=f"Modello LM Studio (default: {config.LM_STUDIO_MODEL})."),
-    ] = config.LM_STUDIO_MODEL,
-    whisper_model: Annotated[
-        str,
-        typer.Option("--whisper-model", help=f"Modello Whisper (default: {config.WHISPER_MODEL})."),
-    ] = config.WHISPER_MODEL,
+        typer.Option("--tier", help="Profilo hardware: 'auto', 'studio' (GPU) o 'portable' (leggero)."),
+    ] = "auto",
     chord_mode: Annotated[
         str,
-        typer.Option("--chord-mode", help="Modalita' accordi: 'full' (7, maj7, sus4, slash) o 'simplified' (solo triadi)."),
+        typer.Option("--chord-mode", help="Complessita' accordi: 'full' o 'simplified'."),
     ] = config.CHORD_VOCAB_MODE,
-    no_lrclib: Annotated[
+    notation: Annotated[
+        str,
+        typer.Option("--notation", help="Notazione accordi in output: 'en' (Am, F) o 'it' (Lam, Fa)."),
+    ] = "en",
+    transpose: Annotated[
+        int,
+        typer.Option("--transpose", help="Trasposizione in semitoni [-12..+12]."),
+    ] = 0,
+    snap_ms: Annotated[
+        int,
+        typer.Option("--snap-ms", help="Tolleranza snap accordi ai beat in ms (default: 140)."),
+    ] = config.SNAP_TOLERANCE_MS,
+    lrclib: Annotated[
         bool,
-        typer.Option("--no-lrclib", help="Disabilita la ricerca automatica del testo ufficiale su LRCLIB."),
+        typer.Option("--lrclib/--no-lrclib", help="Opt-in: cerca testo cover online su LRCLIB (default: OFF, 100% locale)."),
     ] = False,
     lyrics_file: Annotated[
         Optional[Path],
-        typer.Option("--lyrics-file", help="File di testo (.txt/.lrc) esterno da forzare sull'audio."),
+        typer.Option("--lyrics-file", help="File testo locale (.txt/.lrc) da allineare offline."),
     ] = None,
     bpm_prior: Annotated[
         float,
-        typer.Option("--bpm-prior", help="BPM prior per il beat tracker (default: 120.0)."),
+        typer.Option("--bpm-prior", help="BPM prior per il fallback librosa (default: 120.0)."),
     ] = 120.0,
-    no_vad: Annotated[
-        bool,
-        typer.Option("--no-vad", help="Disabilita il filtro VAD di Whisper."),
-    ] = False,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Log di debug verboso."),
     ] = False,
 ) -> None:
     """
-    Processa un file audio e genera il canzoniere Markdown + PDF.
-
-    Pipeline v2.0 in 5 fasi:
-      1. Separazione audio (htdemucs_6s 6-stem — ROCm/CUDA/MPS/DirectML/CPU)
-      2. Analisi BPM, Downbeat (Beat This!) e Accordi (BTC 170+ Key-Aware Viterbi)
-      3. Trascrizione vocale ibrida (LRCLIB + Qwen3-ASR / faster-whisper anti-loop)
-      4. Allineamento chord-text (Downbeat Lead-In + Sub-word positioning)
-      5. Struttura + rendering Markdown/PDF (SSM + LM Studio opzionale)
+    Elabora un file audio in 100% locale e genera Markdown (.md), PDF A4 (.pdf) e ChordPro (.cho).
     """
-    # ── Logging ────────────────────────────────────────────────────────────
     from rich.logging import RichHandler
+
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.WARNING,
         format="%(message)s",
@@ -308,79 +296,33 @@ def process(
 
     _print_banner()
 
-    # ── Validazione input ──────────────────────────────────────────────────
     audio_file = audio_file.resolve()
     if not audio_file.exists():
-        console.print(Panel(
-            f"[red]File non trovato:[/red]\n{audio_file}",
-            title="[red]Errore — File non trovato[/red]",
-            border_style="red",
-        ))
+        console.print(Panel(f"[red]File non trovato:[/red]\n{audio_file}", border_style="red"))
         raise typer.Exit(1)
 
     custom_lyrics_text: Optional[str] = None
     if lyrics_file is not None:
         lyrics_file = lyrics_file.resolve()
         if not lyrics_file.exists():
-            console.print(Panel(
-                f"[red]File testo non trovato:[/red]\n{lyrics_file}",
-                title="[red]Errore — File non trovato[/red]",
-                border_style="red",
-            ))
+            console.print(Panel(f"[red]File testo non trovato:[/red]\n{lyrics_file}", border_style="red"))
             raise typer.Exit(1)
         custom_lyrics_text = lyrics_file.read_text(encoding="utf-8", errors="replace")
 
+    resolved_tier = HardwareBackendManager.resolve_tier(tier)
     stem = audio_file.stem
-    known_exts = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4", ".wma", ".aac", ".webm"}
-    while True:
-        inner_p = Path(stem)
-        if inner_p.suffix.lower() in known_exts:
-            stem = inner_p.stem
-        else:
-            break
-
-    song_title  = title or stem.replace("_", " ").replace("-", " ").title()
+    song_title = title or stem.replace("_", " ").replace("-", " ").title()
 
     if output:
         output_path = output.resolve()
-        pdf_path    = output_path.with_suffix(".pdf")
     else:
         output_path = (Path.cwd() / f"{stem}.md").resolve()
-        pdf_path    = (Path.cwd() / f"{stem}.pdf").resolve()
+    pdf_path = output_path.with_suffix(".pdf")
+    cho_path = output_path.with_suffix(".cho")
 
-    # ── Pannello configurazione: Rule + tabella piatta ─────────────────────
-    console.print(Rule(title="[bold yellow]  CONFIGURAZIONE  [/bold yellow]", style="dim yellow"))
-    console.print()
-    cfg_tbl = Table(box=box.SIMPLE, show_header=False, padding=(0, 2))
-    cfg_tbl.add_column("K", style="dim yellow", no_wrap=True, min_width=14)
-    cfg_tbl.add_column("V", style="white")
-    cfg_tbl.add_row("File audio",   str(audio_file.name))
-    cfg_tbl.add_row("Titolo",       song_title)
-    cfg_tbl.add_row("Output MD",    str(output_path))
-    cfg_tbl.add_row("Output PDF",   str(pdf_path))
-    cfg_tbl.add_row("Hardware",     config.HW_PROFILE.short_badge)
-    cfg_tbl.add_row("Lingua",       lang.upper() if lang else "AUTO-DETECTION")
-    cfg_tbl.add_row("Motore Testo", f"Custom ({lyrics_file.name})" if lyrics_file else ("Ibrido (LRCLIB + ASR)" if not no_lrclib else "Solo ASR (Offline)"))
-    cfg_tbl.add_row("Accordi",      f"BTC 170+ ({chord_mode.upper()})")
-    cfg_tbl.add_row("Demucs Model", f"{config.DEMUCS_MODEL} ({config.DEMUCS_DEVICE})")
-    cfg_tbl.add_row("LLM Refiner",  f"ON  ({llm_model})" if llm else "OFF")
-    cfg_tbl.add_row("VAD",          "OFF" if no_vad else "ON")
-    console.print(cfg_tbl)
-    console.print()
+    timings: dict[str, float] = {}
+    audio_dur = 1.0
 
-    # ── Inizializza variabili che saranno visibili nel summary ─────────────
-    timings:      dict[str, float] = {}
-    chords_str    = ""
-    n_words       = 0
-    sections_str  = ""
-    audio_dur     = 1.0
-    bpm_val       = bpm_prior
-    key_val       = "?"
-    lang_detected = lang
-    lang_prob     = 1.0
-    lyrics_source = "asr"
-
-    # ── Pipeline con Progress ──────────────────────────────────────────────
     try:
         with Progress(
             SpinnerColumn(spinner_name="dots", finished_text="[green]OK[/green]"),
@@ -389,262 +331,140 @@ def process(
             console=console,
             transient=False,
         ) as progress:
-
-            # ==============================================================
-            # Fase 1 — Caricamento + Separazione
-            # ==============================================================
-            t1_id = progress.add_task(
-                "[yellow]1/5[/yellow] Caricamento audio...",
-                total=None,
-            )
-
-            # Import lazy (torch/demucs hanno startup lento)
+            # 1. Separazione 2-stem
+            t1 = progress.add_task("[yellow]1/5[/yellow] Separazione 2-stem AI...", total=None)
             from ghepensai.separator.audio_io import load_audio
-            from ghepensai.separator.demucs_adapter import DemucsAdapter
+            from ghepensai.separator.roformer_adapter import SmartAudioSeparator
 
             t0 = perf_counter()
-            audio_input = load_audio(str(audio_file))
-            audio_dur   = audio_input.duration_seconds
+            audio_info = load_audio(str(audio_file))
+            audio_dur = audio_info.duration_seconds
+            separated = SmartAudioSeparator().separate_for_songbook(audio_info, tier=resolved_tier)
+            HardwareBackendManager.clear_memory()
+            timings["Separazione 2-stem"] = perf_counter() - t0
+            progress.update(t1, total=1, completed=1, description=f"[green]1/5[/green] Separazione 2-stem ({_fmt_sec(timings['Separazione 2-stem'])})")
 
-            progress.update(
-                t1_id,
-                description=f"[yellow]1/5[/yellow] Separazione Demucs ({config.DEMUCS_MODEL})  [dim]({audio_dur:.1f}s audio)[/dim]",
-            )
-
-            separated = DemucsAdapter().separate(audio_input)
-            timings["Separazione (Demucs)"] = perf_counter() - t0
-
-            progress.update(
-                t1_id, total=1, completed=1,
-                description=(
-                    f"[bold green]1/5[/bold green] Separazione completata  "
-                    f"[dim]{_fmt_sec(timings['Separazione (Demucs)'])}[/dim]"
-                ),
-            )
-
-            # ==============================================================
-            # Fase 2 — BPM + Downbeat + Accordi BTC
-            # ==============================================================
-            t2_id = progress.add_task(
-                "[yellow]2/5[/yellow] Analisi BPM, Downbeat e Accordi BTC...",
-                total=None,
-            )
-
+            # 2. Beat This!
+            t2 = progress.add_task("[yellow]2/5[/yellow] Beat & Downbeat (Beat This!)...", total=None)
             from ghepensai.chord_detector.bpm import BPMAnalyzer
-            from ghepensai.chord_detector.chroma import ChromaExtractor
-            from ghepensai.chord_detector.chord_recognizer import recognize_chords
 
             t0 = perf_counter()
-            bpm_result     = BPMAnalyzer(start_bpm=bpm_prior).analyze(separated)
-            chroma_result  = ChromaExtractor().extract(separated)
-            chord_timeline = recognize_chords(
-                chroma_result,
-                bpm=bpm_result.bpm,
-                beat_times=bpm_result.beat_times,
-                downbeat_times=bpm_result.downbeat_times,
-                vocab_mode=chord_mode,
-            )
-            timings["Analisi accordi"] = perf_counter() - t0
+            bpm_result = BPMAnalyzer(start_bpm=bpm_prior).analyze(separated)
+            HardwareBackendManager.clear_memory()
+            timings["Beat This!"] = perf_counter() - t0
+            progress.update(t2, total=1, completed=1, description=f"[green]2/5[/green] BPM: {bpm_result.bpm:.0f} ({len(bpm_result.downbeat_times)} battute)")
 
-            bpm_val    = bpm_result.bpm
-            key_val    = chord_timeline.estimated_key or "?"
-            chords_str = _unique_chords([e.chord_label for e in chord_timeline.events])
+            # 3. Neural BTC Chords
+            t3 = progress.add_task("[yellow]3/5[/yellow] Riconoscimento Neurale Accordi BTC 170+...", total=None)
+            from ghepensai.chord_detector.neural_btc import NeuralBTCChordRecognizer
 
-            progress.update(
-                t2_id, total=1, completed=1,
-                description=(
-                    f"[green]2/5[/green] "
-                    f"BPM: [yellow]{bpm_val:.0f}[/yellow]  "
-                    f"Tonalita': [yellow]{key_val}[/yellow]  "
-                    f"Battute: [yellow]{len(bpm_result.downbeat_times)}[/yellow]  "
-                    f"[dim]{_fmt_sec(timings['Analisi accordi'])}[/dim]"
-                ),
-            )
+            t0 = perf_counter()
+            frame_embs = None
+            frame_times = None
+            btc = NeuralBTCChordRecognizer()
+            try:
+                btc_res = btc.recognize_audio(
+                    separated.accompaniment_path,
+                    bpm=bpm_result.bpm,
+                    beat_times=bpm_result.beat_times,
+                    downbeat_times=bpm_result.downbeat_times,
+                    vocab_mode=chord_mode,
+                    snap_tolerance_ms=snap_ms,
+                )
+                chord_timeline = btc_res.timeline
+                frame_embs = btc_res.frame_embeddings
+                frame_times = btc_res.frame_times
+            except Exception:
+                from ghepensai.chord_detector.chroma import ChromaExtractor
+                from ghepensai.chord_detector.chord_recognizer import recognize_chords
 
-            # ==============================================================
-            # Fase 3 — Trascrizione vocale Ibrida (LRCLIB + ASR + ForcedAligner)
-            # ==============================================================
-            t3_id = progress.add_task(
-                f"[yellow]3/5[/yellow] Trascrizione vocale ibrida...",
-                total=None,
-            )
+                chroma_res = ChromaExtractor().extract(separated)
+                chord_timeline = recognize_chords(
+                    chroma_res,
+                    bpm=bpm_result.bpm,
+                    beat_times=bpm_result.beat_times,
+                    downbeat_times=bpm_result.downbeat_times,
+                    vocab_mode=chord_mode,
+                )
+            finally:
+                btc.clear_model()
+                HardwareBackendManager.clear_memory()
+            timings["Accordi BTC"] = perf_counter() - t0
+            progress.update(t3, total=1, completed=1, description=f"[green]3/5[/green] Accordi BTC: {len(chord_timeline.events)} cambi, tonalita' {chord_timeline.estimated_key or '?'}")
 
+            # 4. Qwen3-ASR + ForcedAligner (100% locale di default)
+            t4 = progress.add_task("[yellow]4/5[/yellow] Trascrizione Cantato Multilingua (Qwen3-ASR)...", total=None)
             from ghepensai.transcriber.qwen_asr_adapter import transcribe_hybrid
 
-            prev_whisper_model = config.WHISPER_MODEL
-            config.WHISPER_MODEL = whisper_model
-            try:
-                t0 = perf_counter()
-                transcript = transcribe_hybrid(
-                    vocals_path=separated.vocals_path,
-                    source_audio_path=audio_file,
-                    duration_seconds=audio_dur,
-                    language=lang,
-                    vad_filter=not no_vad,
-                    enable_lrclib=not no_lrclib,
-                    custom_lyrics=custom_lyrics_text,
-                )
-                timings["Trascrizione (Ibrida)"] = perf_counter() - t0
-            finally:
-                config.WHISPER_MODEL = prev_whisper_model
-
-            n_words       = len(transcript.words)
-            lang_detected = transcript.language
-            lang_prob     = transcript.language_probability
-            lyrics_source = getattr(transcript, "lyrics_source", "asr") or "asr"
-            w_rtf         = timings["Trascrizione (Ibrida)"] / max(audio_dur, 1.0)
-
-            progress.update(
-                t3_id, total=1, completed=1,
-                description=(
-                    f"[green]3/5[/green] "
-                    f"{n_words} parole  "
-                    f"[dim]sorgente: {lyrics_source.upper()}  "
-                    f"lingua: {lang_detected.upper()} (p={lang_prob:.2f})  "
-                    f"RTF={w_rtf:.2f}x  "
-                    f"{_fmt_sec(timings['Trascrizione (Ibrida)'])}[/dim]"
-                ),
+            t0 = perf_counter()
+            transcript = transcribe_hybrid(
+                vocals_path=separated.vocals_path,
+                source_audio_path=audio_file,
+                duration_seconds=audio_dur,
+                language=lang,
+                enable_lrclib=lrclib,
+                custom_lyrics=custom_lyrics_text,
+                tier=resolved_tier,
             )
+            HardwareBackendManager.clear_memory()
+            timings["Trascrizione ASR"] = perf_counter() - t0
+            progress.update(t4, total=1, completed=1, description=f"[green]4/5[/green] {len(transcript.words)} parole ({transcript.language.upper()}, {transcript.lyrics_source.upper()})")
 
-            # ==============================================================
-            # Fase 4 — Allineamento chord-text
-            # ==============================================================
-            t4_id = progress.add_task(
-                "[yellow]4/5[/yellow] Allineamento chord-text...",
-                total=None,
-            )
-
-            from ghepensai.aggregator.aligner import ChordTextAligner
-
-            t0            = perf_counter()
-            aligned_lines = ChordTextAligner().align(chord_timeline, transcript, beat_times=list(bpm_result.beat_times))
-            timings["Allineamento"] = perf_counter() - t0
-
-            n_instr = sum(1 for l in aligned_lines if l.line_text.startswith("["))
-            progress.update(
-                t4_id, total=1, completed=1,
-                description=(
-                    f"[green]4/5[/green] "
-                    f"{len(aligned_lines)} linee  "
-                    f"[dim]({n_instr} strumentali)  "
-                    f"{_fmt_sec(timings['Allineamento'])}[/dim]"
-                ),
-            )
-
-            # ==============================================================
-            # Fase 5 — Struttura + Rendering + LLM (opzionale)
-            # ==============================================================
-            llm_label = f" + LM Studio ({llm_model})" if llm else ""
-            t5_id = progress.add_task(
-                f"[yellow]5/5[/yellow] Struttura e rendering{llm_label}...",
-                total=None,
-            )
-
-            from ghepensai.aggregator.structure import (
-                StructureDetector,
-                StructureConfig,
-                LLMRefiner,
-            )
+            # 5. Alignment + Structure + Render (.md, .pdf, .cho)
+            t5 = progress.add_task("[yellow]5/5[/yellow] Allineamento sillabe, struttura & export...", total=None)
+            from ghepensai.aggregator.aligner import AlignerConfig, ChordTextAligner
+            from ghepensai.aggregator.chordpro_renderer import ChordProRenderer
+            from ghepensai.aggregator.pdf_renderer import PDFRenderer
             from ghepensai.aggregator.renderer import MarkdownRenderer
+            from ghepensai.aggregator.structure import StructureConfig, StructureDetector
+            from ghepensai.chord_detector.theory import transform_song_sheet
 
             t0 = perf_counter()
-
+            aligned_lines = ChordTextAligner(AlignerConfig(snap_tolerance_ms=snap_ms)).align(
+                chord_timeline, transcript, beat_times=list(bpm_result.beat_times)
+            )
             song_sheet = StructureDetector(StructureConfig()).detect(
                 aligned_lines=aligned_lines,
                 chord_timeline=chord_timeline,
-                bpm=bpm_val,
+                bpm=bpm_result.bpm,
                 title=song_title,
                 duration_seconds=audio_dur,
                 source_audio=str(audio_file),
-                language=lang_detected or "it",
+                language=lang or transcript.language or "en",
+                frame_embeddings=frame_embs,
+                frame_times=frame_times,
             )
-
-            markdown = MarkdownRenderer().render(song_sheet)
-
-            # LLM Refinement — opzionale, fail-safe
-            if llm:
-                refiner_cfg = StructureConfig(
-                    llm_enabled=True,
-                    llm_model=llm_model,
-                    llm_base_url=config.LM_STUDIO_BASE_URL,
-                    llm_api_key=config.LM_STUDIO_API_KEY,
-                )
-                markdown = LLMRefiner(refiner_cfg).refine(markdown, song_sheet=song_sheet)
-
-            # Se l'utente ha specificato esplicitamente la lingua, questa ha priorità assoluta
-            if lang is not None:
-                song_sheet.language = lang
-
-            lang_detected = song_sheet.language
-
-            # Salva su disco (Markdown)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(markdown, encoding="utf-8")
-
-            # Esportazione automatica PDF A4
-            from ghepensai.aggregator.pdf_renderer import PDFRenderer
-            pdf_renderer = PDFRenderer()
-            pdf_renderer.render(song_sheet, pdf_path)
-
-            timings["Struttura + Rendering"] = perf_counter() - t0
-
-            sections_str = _section_summary(song_sheet.sections)
-            progress.update(
-                t5_id, total=1, completed=1,
-                description=(
-                    f"[bold green]5/5[/bold green] "
-                    f"Struttura: [yellow]{_strip_markup(sections_str)}[/yellow]  "
-                    f"[dim]{_fmt_sec(timings['Struttura + Rendering'])}[/dim]"
-                ),
+            out_sheet = transform_song_sheet(
+                song_sheet,
+                semitones=transpose,
+                notation=notation if notation in ("en", "it") else "en",
+                vocab_mode=chord_mode if chord_mode in ("full", "simplified") else "full",
             )
+            MarkdownRenderer().save(out_sheet, output_path)
+            PDFRenderer().render(out_sheet, pdf_path)
+            ChordProRenderer().save(out_sheet, cho_path)
+            timings["Struttura & Export"] = perf_counter() - t0
+            progress.update(t5, total=1, completed=1, description=f"[bold green]5/5[/bold green] Completato: {_strip_markup(_section_summary(out_sheet.sections))}")
 
     except KeyboardInterrupt:
-        console.print()
-        console.print("[yellow]Elaborazione interrotta dall'utente (Ctrl+C).[/yellow]")
+        console.print("\n[yellow]Elaborazione interrotta dall'utente.[/yellow]")
         raise typer.Exit(0)
-
     except Exception as exc:
-        console.print()
-        console.print(Panel(
-            f"[bold red]{type(exc).__name__}[/bold red]\n{exc}",
-            title="[red]Errore durante l'elaborazione[/red]",
-            border_style="red",
-        ))
+        console.print(Panel(f"[bold red]{type(exc).__name__}[/bold red]\n{exc}", border_style="red"))
         if verbose:
             console.print_exception(show_locals=False)
         raise typer.Exit(1)
 
-    # ── Riepilogo finale ────────────────────────────────────────────────
-    console.print()
-    console.print(Rule(title="[bold yellow]  RIEPILOGO ANALISI  [/bold yellow]", style="dim yellow"))
-    console.print()
-
-    summary_tbl = _build_summary_table(
-        title=song_title,
-        bpm=bpm_val,
-        key=key_val,
-        language=lang_detected,
-        lang_prob=lang_prob,
-        chords_str=chords_str,
-        n_words=n_words,
-        sections_str=sections_str,
-        output_path=output_path,
-        pdf_path=pdf_path,
-        timings=timings,
-        audio_dur=audio_dur,
-        lyrics_source=lyrics_source,
-    )
-    console.print(summary_tbl, justify="center")
-    console.print()
-
+    total_time = sum(timings.values())
+    rtf = total_time / max(audio_dur, 1.0)
     console.print()
     console.print(Rule(title="[bold green]  COMPLETATO  [/bold green]", style="dim green"))
     console.print(
-        f"  [green]Canzonieri salvati:[/green]\n"
-        f"  - MD:  [bold white]{output_path}[/bold white]\n"
-        f"  - PDF: [bold white]{pdf_path}[/bold white]"
+        f"  [green]Canzonieri salvati ({_fmt_sec(total_time)}, RTF {_rtf_label(rtf)}):[/green]\n"
+        f"  - MD:       [bold white]{output_path}[/bold white]\n"
+        f"  - PDF:      [bold white]{pdf_path}[/bold white]\n"
+        f"  - ChordPro: [bold white]{cho_path}[/bold white]"
     )
-    console.print(Rule(style="dim green"))
     console.print()
 
 
@@ -654,163 +474,89 @@ def process(
 
 
 @app.command(name="check")
-def check(
-    lm_studio_url: Annotated[
-        str,
-        typer.Option("--lm-studio-url", help="URL LM Studio da verificare."),
-    ] = config.LM_STUDIO_BASE_URL,
-) -> None:
-    """
-    Verifica che tutte le dipendenze di GhePensAI siano installate.
-
-    Controlla: pacchetti Python, accelerazione GPU (ROCm/CUDA/MPS/DirectML), LM Studio, cache modelli.
-    """
+def check() -> None:
+    """Verifica dipendenze v3.0, profilo hardware Auto-Tier e cache modelli AI."""
     _print_banner()
-    console.print(Rule(title="[bold yellow]  DIPENDENZE  [/bold yellow]", style="dim yellow"))
+    console.print(Rule(title="[bold yellow]  DIPENDENZE STUDIO v3.0  [/bold yellow]", style="dim yellow"))
     console.print()
 
-    # ── Dipendenze Python ──────────────────────────────────────────────────
     deps: list[tuple[str, str, str]] = [
-        ("librosa",         "librosa",          "Fase 2 - MIR"),
-        ("beat_this",       "beat-this",        "Fase 2 - Beat & Downbeat (opz.)"),
-        ("soundfile",       "soundfile",        "Fase 1 - Audio I/O"),
-        ("pydub",           "pydub",            "Fase 1 - Audio I/O"),
-        ("demucs",          "demucs",           "Fase 1 - Separazione 6-stem"),
-        ("audio_separator", "audio-separator",  "Fase 1 - Mel-Band RoFormer (opz.)"),
-        ("faster_whisper",  "faster-whisper",   "Fase 3 - STT"),
-        ("qwen_asr",        "qwen-asr",         "Fase 3 - Qwen3-ASR + Aligner (opz.)"),
-        ("torch",           "torch (PyTorch)",  "Core ML"),
-        ("numpy",           "numpy",            "Core"),
-        ("scipy",           "scipy",            "Core"),
-        ("pydantic",        "pydantic",         "Core - Data Models"),
-        ("openai",          "openai",           "Fase 5 - LLM (opz.)"),
-        ("typer",           "typer",            "CLI"),
-        ("rich",            "rich",             "CLI"),
+        ("torch",           "torch (PyTorch)",   "Core ML"),
+        ("audio_separator", "audio-separator",   "Fase 1 - RoFormer / MDX"),
+        ("demucs",          "demucs",            "Fase 1 - Fallback"),
+        ("beat_this",       "beat-this",         "Fase 2 - Beat & Downbeat"),
+        ("transformers",    "transformers",      "Fase 2/3 - BTC & Qwen"),
+        ("huggingface_hub", "huggingface-hub",   "Model Manager"),
+        ("qwen_asr",        "qwen-asr",          "Fase 3 - Qwen3-ASR + Aligner"),
+        ("faster_whisper",  "faster-whisper",    "Fase 3 - Fallback STT"),
+        ("librosa",         "librosa",           "MIR / CQT"),
+        ("fastapi",         "fastapi",           "Studio Backend API"),
+        ("uvicorn",         "uvicorn",           "Studio ASGI Server"),
+        ("fpdf",            "fpdf2",             "Export PDF"),
+        ("pypdf",           "pypdf",             "Setlist Compiler"),
     ]
 
-    dep_tbl = Table(
-        title=None,
-        box=box.SQUARE,
-        header_style="bold yellow",
-        border_style="dim yellow",
-        padding=(0, 2),
-    )
-    dep_tbl.add_column("PACKAGE",   style="white",  no_wrap=True, min_width=20)
-    dep_tbl.add_column("CATEGORIA", style="dim",    min_width=18)
-    dep_tbl.add_column("STATUS",    style="bold",   min_width=12)
-    dep_tbl.add_column("VERSIONE",  style="yellow", min_width=10)
+    dep_tbl = Table(box=box.SQUARE, header_style="bold yellow", border_style="dim yellow", padding=(0, 2))
+    dep_tbl.add_column("PACKAGE", style="white", no_wrap=True)
+    dep_tbl.add_column("RUOLO", style="dim")
+    dep_tbl.add_column("STATUS", style="bold")
+    dep_tbl.add_column("VERSIONE", style="yellow")
 
     all_ok = True
-    for mod_name, display, categoria in deps:
+    for mod_name, display, role in deps:
         try:
-            mod    = importlib.import_module(mod_name)
-            ver    = getattr(mod, "__version__", "?")
+            mod = importlib.import_module(mod_name)
+            ver = getattr(mod, "__version__", "?")
             status = "[green]OK[/green]"
         except ImportError:
-            ver    = "-"
-            status = "[yellow]OPZIONALE[/yellow]" if "opz." in categoria else "[red]MANCANTE[/red]"
-            if "opz." not in categoria:
-                all_ok = False
-        dep_tbl.add_row(display, categoria, status, ver)
+            ver = "-"
+            status = "[red]MANCANTE[/red]"
+            all_ok = False
+        dep_tbl.add_row(display, role, status, str(ver))
 
-    # Hardware Accelerator row
     hw = config.HW_PROFILE
-    hw_status = f"[bold green]{hw.accelerator.value.upper()}[/bold green]" if hw.is_gpu else "[yellow]CPU[/yellow]"
-    dep_tbl.add_row("Hardware Backend", "Acceleratore ML", hw_status, hw.device_name)
-
+    dep_tbl.add_row(
+        "Hardware Auto-Tier",
+        f"Tier: {(hw.tier.value if hw.tier else 'portable').upper()}",
+        f"[bold green]{hw.accelerator.value.upper()}[/bold green]" if hw.is_gpu else "[yellow]CPU[/yellow]",
+        hw.device_name,
+    )
     console.print(dep_tbl)
     console.print()
-    console.print(Rule(title="[bold yellow]  SERVIZI LOCALI  [/bold yellow]", style="dim yellow"))
+
+    # Tabella Model Manager
+    from ghepensai.model_manager import ModelManager
+
+    console.print(Rule(title="[bold yellow]  MODELLI AI LOCALI  [/bold yellow]", style="dim yellow"))
     console.print()
-    svc_tbl = Table(
-        title=None,
-        box=box.SQUARE,
-        header_style="bold yellow",
-        border_style="dim yellow",
-        padding=(0, 2),
+    mm = ModelManager()
+    mod_tbl = Table(box=box.SQUARE, header_style="bold yellow", border_style="dim yellow", padding=(0, 2))
+    mod_tbl.add_column("MODELLO", style="white")
+    mod_tbl.add_column("TIER", style="cyan")
+    mod_tbl.add_column("STATO", style="bold")
+    mod_tbl.add_column("DIMENSIONE", style="dim")
+
+    for m in mm.list_models():
+        st = f"[green]PRONTO ({m['disk_mb']:.0f} MB)[/green]" if m["downloaded"] else "[yellow]On-Demand[/yellow]"
+        mod_tbl.add_row(m["display_name"], m["tier"].upper(), st, f"~{m['size_mb_approx']} MB")
+    console.print(mod_tbl)
+    console.print()
+
+    dist_ok = (config.PROJECT_ROOT / "frontend" / "dist" / "index.html").exists()
+    console.print(
+        f"  Frontend Studio Build: {'[bold green]PRONTO[/bold green]' if dist_ok else '[yellow]Non compilato (esegui npm run build in frontend/)[/yellow]'}"
     )
-    svc_tbl.add_column("SERVIZIO",  style="white", min_width=12)
-    svc_tbl.add_column("URL",       style="dim",   min_width=32)
-    svc_tbl.add_column("STATUS",    style="bold",  min_width=16)
-    svc_tbl.add_column("INFO",      style="yellow")
-
-    try:
-        models_url = lm_studio_url.rstrip("/v1").rstrip("/") + "/v1/models"
-        with urllib.request.urlopen(models_url, timeout=3) as resp:
-            data   = json.loads(resp.read().decode())
-            models = [m.get("id", "?") for m in data.get("data", [])]
-            info   = ", ".join(models[:3]) + ("..." if len(models) > 3 else "") or "nessun modello caricato"
-            lm_status = "[green]Raggiungibile[/green]"
-    except Exception as exc:
-        lm_status = "[yellow]Non raggiungibile[/yellow]"
-        info      = "Avvia LM Studio e carica un modello, poi abilita il server locale"
-
-    svc_tbl.add_row("LM Studio", lm_studio_url, lm_status, info)
-    console.print(svc_tbl)
-    console.print()
-
-    # ── Cache Whisper ───────────────────────────────────────────────────
-    console.print(Rule(title="[bold yellow]  MODELLI AI  [/bold yellow]", style="dim yellow"))
-    console.print()
-    whisper_cache = config.CACHE_DIR / "whisper"
-    model_dirs    = list(whisper_cache.glob("*large*")) if whisper_cache.exists() else []
-    if model_dirs:
-        console.print(f"  [green]OK[/green]  Whisper cache:  [yellow]{model_dirs[0].name}[/yellow]")
-    else:
-        console.print(
-            "  [yellow]![/yellow]  Whisper non in cache "
-            f"({whisper_cache}). Sara' scaricato automaticamente."
-        )
-
-    console.print()
     if all_ok:
-        console.print("[bold green]Tutte le dipendenze principali sono presenti.[/bold green]")
-    else:
-        console.print(
-            "[bold yellow]Alcune dipendenze mancano. "
-            "Esegui: pip install -e .[dev][/bold yellow]"
-        )
-
-
-# ===========================================================================
-# Comando: gui
-# ===========================================================================
-
-
-@app.command(name="gui")
-def gui() -> None:
-    """Avvia l'interfaccia grafica (GUI) di GhePensAI."""
-    from ghepensai.gui import launch_gui
-    launch_gui()
-
-
-# ===========================================================================
-# Comando: version
-# ===========================================================================
+        console.print("\n[bold green]Tutte le dipendenze Studio v3.0 sono presenti.[/bold green]\n")
 
 
 @app.command(name="version")
 def version() -> None:
-    """Mostra la versione di GhePensAI."""
-    console.print()
-    console.print(
-        f"  [bold yellow]GHEPENSAI[/bold yellow]"
-        f"  [dim yellow]{_LINE}[/dim yellow]  "
-        f"[dim white]v{_VERSION}[/dim white]"
-    )
-    console.print("  [bold white]Generatore automatico di canzonieri musicali[/bold white]")
-    console.print("  [dim]htdemucs_6s  \u00b7  Beat This!  \u00b7  BTC Chords  \u00b7  Qwen3-ASR / Whisper  \u00b7  LRCLIB[/dim]")
-    console.print(f"  [bold cyan]\u26a1 {config.HW_PROFILE.short_badge}[/bold cyan]")
-    console.print()
-
-
-# ===========================================================================
-# Entry point
-# ===========================================================================
+    """Mostra la versione di GhePensAI Studio."""
+    console.print(f"\n  [bold yellow]GHEPENSAI STUDIO[/bold yellow]  [dim yellow]{_LINE}[/dim yellow]  [dim white]v{_VERSION}[/dim white]\n")
 
 
 def main() -> None:
-    """Entry point dichiarato in pyproject.toml [project.scripts]."""
     app()
 
 

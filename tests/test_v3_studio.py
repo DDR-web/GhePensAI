@@ -1,0 +1,436 @@
+"""
+GhePensAI Studio v3.0 — Comprehensive Unit & FastAPI Integration Tests (Fase 1)
+===============================================================================
+Verifica tutti i componenti introdotti in Fase 1:
+  1. Auto-Tier Hardware Profiles (`STUDIO` vs `PORTABLE`)
+  2. Music Theory Engine (`C-D-E <-> Do-Re-Mi`, Transposer, Smart Capo, `transform_song_sheet`)
+  3. Neural BTC Wrapper (`harte_to_songbook`, Beat-Synchronized Viterbi, Top-3 Candidates)
+  4. Multilingual Auto-Detection Fix & Offline-by-Default Policy (`transcribe_hybrid`)
+  5. StructureDetector Refrain Boundary Guard (fix "Firstborn unicorn" split)
+  6. ChordPro (.cho) Renderer & Interactive `apply_chord_edit`
+  7. FastAPI Studio Backend (`TestClient`: `/api/system/info`, `/api/models`,
+     `PATCH /chord`, `/realign-lyrics`, `/export/{pdf,md,cho}`, `/setlist/compile`,
+     e HTTP Range `206 Partial Content` sullo streaming audio!)
+"""
+
+from __future__ import annotations
+
+import wave
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+import torch
+from fastapi.testclient import TestClient
+
+from ghepensai import config
+from ghepensai.aggregator.aligner import ChordTextAligner, apply_chord_edit
+from ghepensai.aggregator.chordpro_renderer import ChordProRenderer
+from ghepensai.aggregator.structure import StructureConfig, StructureDetector
+from ghepensai.chord_detector.neural_btc import NeuralBTCChordRecognizer, harte_to_songbook
+from ghepensai.chord_detector.theory import (
+    convert_chord_notation,
+    suggest_capo,
+    transform_song_sheet,
+    transpose_chord,
+)
+from ghepensai.hardware import AcceleratorType, HardwareProfile, PerformanceTier
+from ghepensai.model_manager import ModelManager
+from ghepensai.models import (
+    AlignedChord,
+    AlignedLine,
+    ChordCandidate,
+    ChordEvent,
+    ChordTimeline,
+    SeparatedTracks,
+    SongProject,
+    SongSection,
+    SongSheet,
+    Transcript,
+    WordEvent,
+)
+from ghepensai.server.app import create_app
+from ghepensai.server.store import ProjectStore
+from ghepensai.transcriber.qwen_asr_adapter import (
+    detect_language_from_text,
+    transcribe_hybrid,
+)
+
+
+def _make_wav_file(path: Path, duration_s: float = 2.0, sr: int = 16000) -> Path:
+    t = np.linspace(0, duration_s, int(sr * duration_s), endpoint=False)
+    samples = (0.25 * np.sin(2 * np.pi * 440.0 * t) * 32767).astype(np.int16)
+    with wave.open(str(path), "w") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+    return path
+
+
+def _build_sample_project(tmp_path: Path, project_id: str = "proj_test_01") -> SongProject:
+    orig_wav = _make_wav_file(tmp_path / "song.wav", duration_s=4.0)
+    voc_wav = _make_wav_file(tmp_path / "vocals.wav", duration_s=4.0)
+    inst_wav = _make_wav_file(tmp_path / "instrumental.wav", duration_s=4.0)
+
+    cands = [
+        ChordCandidate(chord_label="F", confidence=0.68),
+        ChordCandidate(chord_label="Dm7", confidence=0.21),
+        ChordCandidate(chord_label="Fmaj7", confidence=0.09),
+    ]
+    tl = ChordTimeline(
+        bpm=96.0,
+        estimated_key="Am",
+        events=[
+            ChordEvent(start_time=0.0, end_time=2.0, chord_label="Am", confidence=0.92, candidates=[
+                ChordCandidate(chord_label="Am", confidence=0.92),
+                ChordCandidate(chord_label="C", confidence=0.06),
+            ]),
+            ChordEvent(start_time=2.0, end_time=4.0, chord_label="F", confidence=0.68, candidates=cands),
+        ],
+        beat_times=[0.0, 0.625, 1.25, 1.875, 2.5, 3.125, 3.75],
+        downbeat_times=[0.0, 2.5],
+    )
+    tr = Transcript(
+        language="en",
+        language_probability=0.99,
+        raw_text="Psychic spies from China",
+        lyrics_source="qwen3_asr",
+        words=[
+            WordEvent(start_time=0.1, end_time=0.8, text="Psychic", probability=0.98),
+            WordEvent(start_time=0.9, end_time=1.4, text="spies", probability=0.98),
+            WordEvent(start_time=1.5, end_time=1.9, text="from", probability=0.98),
+            WordEvent(start_time=2.0, end_time=3.2, text="China", probability=0.98),
+        ],
+    )
+    lines = ChordTextAligner().align(tl, tr, beat_times=tl.beat_times)
+    sheet = SongSheet(
+        title="Californication Test",
+        bpm=96.0,
+        estimated_key="Am",
+        language="en",
+        duration_seconds=4.0,
+        source_audio=str(orig_wav),
+        sections=[
+            SongSection(label="Strofa A", start_time=0.0, end_time=4.0, lines=lines, repeat_count=1)
+        ],
+    )
+    return SongProject(
+        project_id=project_id,
+        title="Californication Test",
+        created_at="2026-12-03T17:00:00",
+        tier_used="studio",
+        separated_tracks=SeparatedTracks(
+            vocals_path=str(voc_wav),
+            accompaniment_path=str(inst_wav),
+            sample_rate=16000,
+            duration_seconds=4.0,
+            source_path=str(orig_wav),
+        ),
+        chord_timeline=tl,
+        transcript=tr,
+        song_sheet=sheet,
+    )
+
+
+# ===========================================================================
+# 1. Hardware Auto-Tier Tests
+# ===========================================================================
+
+
+class TestAutoTier:
+    def test_rocm_16gb_selects_studio_tier(self):
+        p = HardwareProfile(
+            accelerator=AcceleratorType.ROCM,
+            torch_device=torch.device("cuda"),
+            device_name="AMD Radeon RX 7800 XT",
+            vram_gb=16.0,
+            physical_cores=6,
+            logical_cores=12,
+            supports_complex_fft=True,
+            supports_fp16=True,
+            supports_bf16=True,
+        )
+        assert p.tier == PerformanceTier.STUDIO
+
+    def test_cpu_and_low_vram_select_portable_tier(self):
+        cpu_p = HardwareProfile(
+            accelerator=AcceleratorType.CPU,
+            torch_device=torch.device("cpu"),
+            device_name="Laptop CPU",
+            vram_gb=0.0,
+            physical_cores=4,
+            logical_cores=8,
+            supports_complex_fft=True,
+            supports_fp16=False,
+            supports_bf16=False,
+        )
+        assert cpu_p.tier == PerformanceTier.PORTABLE
+
+        low_gpu = HardwareProfile(
+            accelerator=AcceleratorType.CUDA,
+            torch_device=torch.device("cuda"),
+            device_name="GTX 1650",
+            vram_gb=4.0,
+            physical_cores=4,
+            logical_cores=8,
+            supports_complex_fft=True,
+            supports_fp16=True,
+            supports_bf16=False,
+        )
+        assert low_gpu.tier == PerformanceTier.PORTABLE
+
+
+# ===========================================================================
+# 2. Music Theory Engine Tests
+# ===========================================================================
+
+
+class TestMusicTheory:
+    def test_bidirectional_notation_conversion(self):
+        assert convert_chord_notation("Am7", "it") == "Lam7"
+        assert convert_chord_notation("Fmaj7", "it") == "Fa7+"
+        assert convert_chord_notation("Bm7/F#", "it") == "Sim7/Fa#"
+        assert convert_chord_notation("Bb", "it") == "Sib"
+        assert convert_chord_notation("Sol/Si", "en") == "G/B"
+        assert convert_chord_notation("Fa7+", "en") == "Fmaj7"
+        assert convert_chord_notation("Lam", "en") == "Am"
+
+    def test_transpose_chord_and_slash(self):
+        assert transpose_chord("Am", 2) == "Bm"
+        assert transpose_chord("C/G", 2) == "D/A"
+        assert transpose_chord("F", -1) == "E"
+        assert transpose_chord("Lam", 2) == "Sim"
+
+    def test_smart_capo_suggests_open_shapes(self):
+        # Fm - Db - Ab - Eb (tutti barré!) -> con capotasto al 1° tasto diventano Em - C - G - D!
+        res = suggest_capo(["Fm", "Db", "Ab", "Eb"])
+        assert res["best_fret"] == 1
+        assert res["open_ratio"] == 1.0
+        assert res["mapped_chords"]["Fm"] == "Em"
+        assert res["mapped_chords"]["Db"] == "C"
+
+    def test_transform_song_sheet_it_transposed(self, tmp_path: Path):
+        proj = _build_sample_project(tmp_path)
+        sheet_it = transform_song_sheet(proj.song_sheet, semitones=2, notation="it", vocab_mode="full")
+        assert sheet_it.estimated_key == "Sim"
+        line = sheet_it.sections[0].lines[0]
+        assert "Sim" in line.chords_above
+        assert "Sol" in line.chords_above
+
+
+# ===========================================================================
+# 3. Neural BTC Wrapper & Top-3 Candidates
+# ===========================================================================
+
+
+class TestNeuralBTC:
+    def test_harte_to_songbook_mappings(self):
+        assert harte_to_songbook("A:min") == "Am"
+        assert harte_to_songbook("C:maj") == "C"
+        assert harte_to_songbook("F:maj7") == "Fmaj7"
+        assert harte_to_songbook("D:min7") == "Dm7"
+        assert harte_to_songbook("B:hdim7") == "Bm7b5"
+        assert harte_to_songbook("N") == "N"
+        assert harte_to_songbook("X") == "N"
+
+    def test_decode_probabilities_extracts_top3_and_snaps_beats(self):
+        idx_map = {0: "A:min", 1: "F:maj", 2: "D:min7", 3: "F:maj7", 4: "N"}
+        n_frames = 40
+        frame_times = np.arange(n_frames, dtype=np.float32) * 0.1
+        probs = np.full((n_frames, 5), 0.01, dtype=np.float32)
+        # 0.0 - 2.0s: Am dominante
+        probs[:20, 0] = 0.85
+        probs[:20, 2] = 0.10
+        # 2.0 - 4.0s: F (62%), Dm7 (25%), Fmaj7 (10%)
+        probs[20:, 1] = 0.62
+        probs[20:, 2] = 0.25
+        probs[20:, 3] = 0.10
+
+        rec = NeuralBTCChordRecognizer(device="cpu")
+        tl = rec.decode_probabilities(
+            frame_probs=probs,
+            frame_times=frame_times,
+            idx_to_chord=idx_map,
+            bpm=120.0,
+            beat_times=np.arange(0.0, 4.0, 0.5),
+            downbeat_times=np.array([0.0, 2.0]),
+            vocab_mode="full",
+            snap_tolerance_ms=140,
+            enable_slash_chords=False,
+        )
+        assert len(tl.events) == 2
+        assert tl.events[0].chord_label == "Am"
+        assert tl.events[1].chord_label == "F"
+        cand_labels = [c.chord_label for c in tl.events[1].candidates]
+        assert cand_labels[:3] == ["F", "Dm7", "Fmaj7"]
+
+
+# ===========================================================================
+# 4. Multilingual Auto-Detection & Offline Policy
+# ===========================================================================
+
+
+class TestOfflineAndAutoLanguage:
+    def test_lrclib_disabled_by_default_in_config(self):
+        assert config.LYRICS_LOOKUP_ENABLED is False
+
+    def test_detect_language_from_text(self):
+        assert detect_language_from_text("Psychic spies from China try to steal your mind") == "en"
+        assert detect_language_from_text("Quando tutto questo non sarà più come prima") == "it"
+        assert detect_language_from_text("Cuando todo cambia para siempre con amor") == "es"
+
+    def test_transcribe_hybrid_never_forces_italian_when_auto(self, tmp_path: Path):
+        wav = _make_wav_file(tmp_path / "en_vocals.wav")
+        captured_kwargs: dict = {}
+
+        def _fake_whisper(*, vocals_path, initial_prompt, language, vad_filter):
+            captured_kwargs["language"] = language
+            captured_kwargs["initial_prompt"] = initial_prompt
+            return Transcript(
+                language="en",
+                language_probability=0.99,
+                words=[WordEvent(start_time=0.1, end_time=0.6, text="Dream", probability=0.95)],
+                raw_text="Dream",
+                lyrics_source="whisper",
+            )
+
+        with patch("ghepensai.transcriber.qwen_asr_adapter.transcribe_vocals", side_effect=_fake_whisper):
+            tr = transcribe_hybrid(
+                vocals_path=wav,
+                language=None,
+                engine="whisper",
+            )
+        assert captured_kwargs["language"] is None
+        assert captured_kwargs["initial_prompt"] is None
+        assert tr.language == "en"
+
+
+# ===========================================================================
+# 5. Structure Detector Refrain Guard & ChordPro Export
+# ===========================================================================
+
+
+class TestStructureAndChordPro:
+    def test_refrain_guard_keeps_recurring_prechorus_out_of_verse(self):
+        lines = [
+            AlignedLine(line_text="Born and raised by those who praise", start_time=0.0, end_time=3.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Well everybody has been there today", start_time=3.2, end_time=6.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            # Refrain lines (ricorrenti) attaccati temporalmente (<1.8s)
+            AlignedLine(line_text="Firstborn unicorn", start_time=6.5, end_time=8.0, chords_above=["Am", "F"], chord_positions=[0, 10]),
+            AlignedLine(line_text="Hardcore soft-porn", start_time=8.2, end_time=9.8, chords_above=["Am", "F"], chord_positions=[0, 10]),
+            AlignedLine(line_text="Dream of Californication", start_time=10.0, end_time=12.0, chords_above=["C", "G", "Dm", "Am"], chord_positions=[0, 6, 12, 18]),
+            # Seconda strofa narrativa
+            AlignedLine(line_text="Space may be the final frontier", start_time=16.0, end_time=19.0, chords_above=["Am", "F"], chord_positions=[0, 18]),
+            AlignedLine(line_text="Destruction leads to a rough road", start_time=19.2, end_time=22.0, chords_above=["Am", "F"], chord_positions=[0, 18]),
+            # Secondo ritornello (stesse righe ricorrenti!)
+            AlignedLine(line_text="Firstborn unicorn", start_time=22.5, end_time=24.0, chords_above=["Am", "F"], chord_positions=[0, 10]),
+            AlignedLine(line_text="Hardcore soft-porn", start_time=24.2, end_time=25.8, chords_above=["Am", "F"], chord_positions=[0, 10]),
+            AlignedLine(line_text="Dream of Californication", start_time=26.0, end_time=28.0, chords_above=["C", "G", "Dm", "Am"], chord_positions=[0, 6, 12, 18]),
+        ]
+        groups = StructureDetector(StructureConfig())._group_lines(lines)
+        # "Firstborn unicorn" NON deve finire nello stesso gruppo di "Born and raised..."
+        for grp in groups:
+            texts = [l.line_text for l in grp]
+            if "Firstborn unicorn" in texts:
+                assert "Born and raised by those who praise" not in texts
+                assert "Destruction leads to a rough road" not in texts
+
+    def test_chordpro_renderer_output(self, tmp_path: Path):
+        proj = _build_sample_project(tmp_path)
+        cho = ChordProRenderer().render(proj.song_sheet)
+        assert "{title: Californication Test}" in cho
+        assert "{tempo: 96}" in cho
+        assert "{key: Am}" in cho
+        assert "[Am]" in cho
+        assert "[F]" in cho
+
+
+# ===========================================================================
+# 6. FastAPI Studio Backend Integration Tests
+# ===========================================================================
+
+
+class TestStudioFastAPI:
+    def test_system_info_and_models_endpoints(self, tmp_path: Path):
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        client = TestClient(create_app(store=store, model_manager=mm))
+
+        r_sys = client.get("/api/system/info")
+        assert r_sys.status_code == 200
+        info = r_sys.json()
+        assert info["version"] == config.VERSION
+        assert info["tier"] in ("studio", "portable")
+
+        r_mod = client.get("/api/models")
+        assert r_mod.status_code == 200
+        model_ids = {m["id"] for m in r_mod.json()["models"]}
+        assert "mel_band_roformer_2stem" in model_ids
+        assert "btc_neural_170" in model_ids
+        assert "qwen3_asr_1_7b" in model_ids
+        assert "qwen3_asr_0_6b" in model_ids
+        assert "qwen3_forced_aligner" in model_ids
+
+    def test_project_crud_chord_edit_exports_and_range_206(self, tmp_path: Path):
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        proj = _build_sample_project(tmp_path)
+        store.save(proj)
+
+        client = TestClient(create_app(store=store, model_manager=mm))
+
+        # List & Get project (with capo_suggestion)
+        r_list = client.get("/api/projects")
+        assert r_list.status_code == 200
+        assert len(r_list.json()["projects"]) == 1
+
+        r_get = client.get(f"/api/projects/{proj.project_id}")
+        assert r_get.status_code == 200
+        body = r_get.json()
+        assert "capo_suggestion" in body
+        chords_detail = body["song_sheet"]["sections"][0]["lines"][0]["chords_detail"]
+        assert len(chords_detail) == 2
+        second_chord_id = chords_detail[1]["id"]
+        assert chords_detail[1]["chord_label"] == "F"
+        assert len(chords_detail[1]["candidates"]) == 3
+
+        # PATCH chord (Top-3 swap + shift syllable position)
+        r_patch = client.patch(
+            f"/api/projects/{proj.project_id}/chord",
+            json={"chord_id": second_chord_id, "new_label": "Fmaj7", "new_char_position": 22},
+        )
+        assert r_patch.status_code == 200
+        patched_line = r_patch.json()["song_sheet"]["sections"][0]["lines"][0]
+        assert patched_line["chords_above"][1] == "Fmaj7"
+        assert patched_line["chord_positions"][1] == 22
+
+        # Export PDF in Italian transposed +2 semitones
+        r_pdf = client.get(f"/api/projects/{proj.project_id}/export/pdf?notation=it&semitones=2")
+        assert r_pdf.status_code == 200
+        assert r_pdf.headers["content-type"] == "application/pdf"
+        assert r_pdf.content.startswith(b"%PDF")
+
+        # Export ChordPro in Italian
+        r_cho = client.get(f"/api/projects/{proj.project_id}/export/cho?notation=it&semitones=0")
+        assert r_cho.status_code == 200
+        assert "[Lam]" in r_cho.text
+        assert "[Fa7+]" in r_cho.text
+
+        # HTTP Range Streaming 206 Partial Content (essenziale per seek nel browser!)
+        r_range = client.get(
+            f"/api/projects/{proj.project_id}/audio/original",
+            headers={"Range": "bytes=0-255"},
+        )
+        assert r_range.status_code == 206
+        assert len(r_range.content) == 256
+        assert "content-range" in r_range.headers
+
+        # Setlist PDF Compiler endpoint
+        r_set = client.post(
+            "/api/setlist/compile",
+            json={"project_ids": [proj.project_id], "title": "Concerto Test", "notation": "it"},
+        )
+        assert r_set.status_code == 200
+        assert r_set.content.startswith(b"%PDF")

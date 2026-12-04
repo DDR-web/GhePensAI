@@ -1,12 +1,9 @@
 """
-GhePensAI — Gestore Hardware Multi-Backend Universale (v2.0)
-============================================================
-Rileva e configura automaticamente l'acceleratore hardware ottimale su
-qualsiasi sistema operativo (Linux, Windows, macOS) per garantire:
-  1. Massima velocità su GPU dedicate (AMD ROCm RX 7800 XT, NVIDIA CUDA, Apple MPS).
-  2. Supporto DirectML / ONNX su Windows per GPU AMD/Intel.
-  3. Allocazione intelligente dei thread CPU (distinguendo core fisici e logici)
-     per evitare il context-switch thrashing su PC portatili o privi di GPU.
+GhePensAI — Gestore Hardware Multi-Backend Universale & Auto-Tier (v3.0)
+========================================================================
+Rileva e configura automaticamente acceleratore hardware e PerformanceTier:
+  - STUDIO:   GPU ROCm/CUDA con >= 7.5 GB VRAM oppure Apple Silicon MPS.
+  - PORTABLE: CPU, DirectML o GPU con < 7.5 GB VRAM.
 """
 
 from __future__ import annotations
@@ -17,6 +14,9 @@ import os
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
+
+# Abilita kernel AOTriton / FlashAttention sperimentali su GPU AMD RDNA3 ROCm
+os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
 
 # Pre-carica ctranslate2 PRIMA di torch per evitare conflitti di simboli C++
 # (libstdc++ / libgomp) con le librerie ROCm/HIP su Linux.
@@ -39,6 +39,31 @@ class AcceleratorType(str, Enum):
     CPU      = "cpu"       # CPU multi-thread
 
 
+class PerformanceTier(str, Enum):
+    """Profilo prestazionale Auto-Tier di GhePensAI Studio 3.0."""
+    STUDIO   = "studio"    # GPU >= 7.5 GB VRAM (ROCm/CUDA) o Apple MPS
+    PORTABLE = "portable"  # CPU, DirectML o GPU < 7.5 GB VRAM
+
+
+def compute_auto_tier(
+    accelerator: AcceleratorType,
+    vram_gb: float,
+    override: Optional[str] = None,
+) -> PerformanceTier:
+    """Calcola il PerformanceTier automatico, rispettando eventuali override."""
+    env_override = (override or os.getenv("GHEPENSAI_TIER", "auto")).strip().lower()
+    if env_override == PerformanceTier.STUDIO.value:
+        return PerformanceTier.STUDIO
+    if env_override == PerformanceTier.PORTABLE.value:
+        return PerformanceTier.PORTABLE
+
+    if accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA) and vram_gb >= 7.5:
+        return PerformanceTier.STUDIO
+    if accelerator == AcceleratorType.MPS:
+        return PerformanceTier.STUDIO
+    return PerformanceTier.PORTABLE
+
+
 @dataclass(frozen=True)
 class HardwareProfile:
     """Profilo hardware completo della macchina."""
@@ -51,6 +76,12 @@ class HardwareProfile:
     supports_complex_fft: bool
     supports_fp16: bool
     supports_bf16: bool
+    tier: Optional[PerformanceTier] = None
+
+    def __post_init__(self) -> None:
+        if self.tier is None:
+            computed = compute_auto_tier(self.accelerator, self.vram_gb)
+            object.__setattr__(self, "tier", computed)
 
     @property
     def is_gpu(self) -> bool:
@@ -63,7 +94,7 @@ class HardwareProfile:
 
     @property
     def short_badge(self) -> str:
-        """Etichetta compatta per GUI e CLI."""
+        """Etichetta compatta per Studio UI e CLI."""
         if self.accelerator == AcceleratorType.ROCM:
             vram_str = f" ({self.vram_gb:.0f}GB)" if self.vram_gb > 0 else ""
             return f"GPU AMD ROCm: {self.device_name}{vram_str}"
@@ -78,15 +109,10 @@ class HardwareProfile:
 
 
 def get_cpu_core_counts() -> tuple[int, int]:
-    """
-    Restituisce (physical_cores, logical_cores).
-    Per carichi pesanti (CTranslate2, PyTorch ATen, FFT), usare i soli core
-    fisici evita il degrado da HyperThreading/SMT contention.
-    """
+    """Restituisce (physical_cores, logical_cores)."""
     logical = os.cpu_count() or 8
     physical = max(1, logical // 2)
 
-    # Su Linux prova a leggere il numero esatto di core fisici da /proc/cpuinfo
     try:
         if os.path.exists("/proc/cpuinfo"):
             core_ids = set()
@@ -103,10 +129,7 @@ def get_cpu_core_counts() -> tuple[int, int]:
 
 
 class HardwareBackendManager:
-    """
-    Singleton/Utility per l'auto-detection dell'hardware e la selezione
-    del device ottimale per ciascuna fase della pipeline.
-    """
+    """Singleton/Utility per auto-detection hardware e selezione device per task."""
 
     _cached_profile: Optional[HardwareProfile] = None
 
@@ -118,7 +141,7 @@ class HardwareBackendManager:
 
         physical_cores, logical_cores = get_cpu_core_counts()
 
-        # 1. Controlla override esplicito da variabile d'ambiente
+        # 1. Override esplicito da variabile d'ambiente
         env_force = os.getenv("GHEPENSAI_DEVICE", "auto").strip().lower()
         if env_force == "cpu":
             cls._cached_profile = HardwareProfile(
@@ -131,6 +154,7 @@ class HardwareBackendManager:
                 supports_complex_fft=True,
                 supports_fp16=False,
                 supports_bf16=False,
+                tier=compute_auto_tier(AcceleratorType.CPU, 0.0),
             )
             return cls._cached_profile
 
@@ -139,10 +163,9 @@ class HardwareBackendManager:
             try:
                 dev_name = torch.cuda.get_device_name(0)
                 props = torch.cuda.get_device_properties(0)
-                vram_gb = getattr(props, "total_memory", 0) / (1024 ** 3)
+                vram_gb = round(getattr(props, "total_memory", 0) / (1024 ** 3), 1)
                 is_rocm = getattr(torch.version, "hip", None) is not None
 
-                # Verifica supporto reale a ComplexFloat FFT sulla GPU
                 supports_complex = True
                 try:
                     _x = torch.zeros(16, dtype=torch.complex64, device="cuda")
@@ -156,14 +179,19 @@ class HardwareBackendManager:
                     accelerator=accel_type,
                     torch_device=torch.device("cuda"),
                     device_name=dev_name,
-                    vram_gb=round(vram_gb, 1),
+                    vram_gb=vram_gb,
                     physical_cores=physical_cores,
                     logical_cores=logical_cores,
                     supports_complex_fft=supports_complex,
                     supports_fp16=True,
                     supports_bf16=getattr(torch.cuda, "is_bf16_supported", lambda: False)(),
+                    tier=compute_auto_tier(accel_type, vram_gb),
                 )
-                logger.info("✓ Acceleratore GPU rilevato: %s", cls._cached_profile.short_badge)
+                logger.info(
+                    "✓ Acceleratore GPU rilevato: %s [Tier: %s]",
+                    cls._cached_profile.short_badge,
+                    cls._cached_profile.tier.value if cls._cached_profile.tier else "?",
+                )
                 return cls._cached_profile
             except Exception as exc:
                 logger.warning("Rilevamento CUDA/ROCm fallito (%s), provo fallback...", exc)
@@ -178,9 +206,10 @@ class HardwareBackendManager:
                     vram_gb=0.0,
                     physical_cores=physical_cores,
                     logical_cores=logical_cores,
-                    supports_complex_fft=False,  # MPS ha supporto parziale a ComplexFloat
+                    supports_complex_fft=False,
                     supports_fp16=True,
                     supports_bf16=False,
+                    tier=compute_auto_tier(AcceleratorType.MPS, 0.0),
                 )
                 logger.info("✓ Acceleratore Apple MPS rilevato")
                 return cls._cached_profile
@@ -200,9 +229,10 @@ class HardwareBackendManager:
                 vram_gb=0.0,
                 physical_cores=physical_cores,
                 logical_cores=logical_cores,
-                supports_complex_fft=False,  # DirectML crasha su ComplexFloat FFT
+                supports_complex_fft=False,
                 supports_fp16=True,
                 supports_bf16=False,
+                tier=compute_auto_tier(AcceleratorType.DIRECTML, 0.0),
             )
             logger.info("✓ Acceleratore DirectML rilevato: %s", cls._cached_profile.short_badge)
             return cls._cached_profile
@@ -220,8 +250,19 @@ class HardwareBackendManager:
             supports_complex_fft=True,
             supports_fp16=False,
             supports_bf16=False,
+            tier=compute_auto_tier(AcceleratorType.CPU, 0.0),
         )
         return cls._cached_profile
+
+    @classmethod
+    def resolve_tier(cls, requested: Optional[str | PerformanceTier] = None) -> PerformanceTier:
+        """Risolve il PerformanceTier effettivo ('studio' | 'portable') da richiesta o profilo."""
+        if isinstance(requested, PerformanceTier):
+            return requested
+        if requested and str(requested).strip().lower() in ("studio", "portable"):
+            return PerformanceTier(str(requested).strip().lower())
+        profile = cls.detect_profile()
+        return profile.tier or PerformanceTier.PORTABLE
 
     @classmethod
     def get_device_for_task(
@@ -231,12 +272,11 @@ class HardwareBackendManager:
         preferred: Optional[str | torch.device] = None,
     ) -> str:
         """
-        Restituisce la stringa del device ottimale ('cuda', 'mps', 'privateuseone', 'cpu')
-        per uno specifico task.
-        - Se `task == 'whisper'` (CTranslate2): usa 'cuda' solo se ctranslate2 vede GPU CUDA,
-          altrimenti 'cpu' (mentre Qwen3-ASR / ForcedAligner gira nativamente su PyTorch ROCm/CUDA!).
-        - Se `requires_complex_fft=True` (es. HTDemucs) e il backend attivo è
-          DirectML o MPS, esegue il fallback automatico su 'cpu', mentre su ROCm e CUDA usa 'cuda'!
+        Restituisce il device ottimale ('cuda', 'mps', 'cpu') per uno specifico task.
+        - 'whisper' (CTranslate2): usa 'cuda' solo se CTranslate2 vede GPU CUDA, altrimenti 'cpu'.
+        - 'qwen_asr', 'beat_this': 'cuda' su ROCm/CUDA, 'mps' su Apple Silicon, 'cpu' su DirectML/CPU.
+        - 'btc': 'cuda' su ROCm/CUDA, 'cpu' su MPS/DirectML/CPU (chunk piccoli più veloci su CPU che MPS).
+        - requires_complex_fft=True: fallback 'cpu' se il backend non supporta FFT complessa.
         """
         if preferred is not None and str(preferred).lower() not in ("auto", ""):
             pref_str = str(preferred).lower()
@@ -253,6 +293,18 @@ class HardwareBackendManager:
                     return "cuda"
             except Exception:
                 pass
+            return "cpu"
+
+        if task == "btc":
+            if profile.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA):
+                return "cuda"
+            return "cpu"
+
+        if task in ("qwen_asr", "beat_this"):
+            if profile.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA):
+                return "cuda"
+            if profile.accelerator == AcceleratorType.MPS:
+                return "mps"
             return "cpu"
 
         if requires_complex_fft and not profile.supports_complex_fft:
@@ -281,5 +333,10 @@ class HardwareBackendManager:
         if torch.cuda.is_available():
             try:
                 torch.cuda.empty_cache()
+            except Exception:
+                pass
+        if hasattr(torch, "mps") and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            try:
+                torch.mps.empty_cache()
             except Exception:
                 pass

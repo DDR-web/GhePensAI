@@ -25,6 +25,25 @@ from ghepensai.models import AlignedLine, SongSection, SongSheet
 logger = logging.getLogger(__name__)
 
 
+def _pdf_safe(text: str) -> str:
+    """Normalizza caratteri tipografici non-Latin1 per il font Courier integrato di fpdf2."""
+    if not text:
+        return ""
+    replacements = {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2026": "...",
+        "\u00d7": "x",
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    return text.encode("latin-1", errors="replace").decode("latin-1")
+
+
 class SongPDF(FPDF):
     """
     Sottoclasse FPDF personalizzata per personalizzare header/footer e metadati.
@@ -76,7 +95,7 @@ class PDFRenderer:
         # ── INTESTAZIONE PRINCIPALE ──────────────────────────────────────────
         pdf.set_font("Courier", "B", 18)
         pdf.set_text_color(0, 0, 0)
-        pdf.cell(0, 10, song_sheet.title.upper(), new_x="LMARGIN", new_y="NEXT", align="L")
+        pdf.cell(0, 10, _pdf_safe(song_sheet.title.upper()), new_x="LMARGIN", new_y="NEXT", align="L")
 
         # Linea geometrica gialla stile website
         pdf.set_draw_color(255, 204, 0)  # Giallo #FFCC00
@@ -124,13 +143,13 @@ class PDFRenderer:
             clean_sec_label = section.label.replace(" __INSTRUMENTAL_ZONE__", "").replace("__INSTRUMENTAL_ZONE__", "").rstrip()
             import re
             clean_sec_label = re.sub(r"\s*\[\s*[x×]\s*\d+\s*\]", "", clean_sec_label).strip()
-            pdf.cell(0, 8, f"## {clean_sec_label.upper()}", new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 8, _pdf_safe(f"## {clean_sec_label.upper()}"), new_x="LMARGIN", new_y="NEXT")
 
             pdf.set_font("Courier", "", font_size)
             pdf.set_text_color(0, 0, 0)
 
             for line in section.lines:
-                clean_text = line.clean_line_text
+                clean_text = _pdf_safe(line.clean_line_text)
                 # Controllo se è un blocco puramente strumentale/annotazione
                 if clean_text.startswith("["):
                     pdf.set_font("Courier", "I", 10)
@@ -138,7 +157,7 @@ class PDFRenderer:
 
                     # Se ci sono accordi sopra lo strumentale (es. assoli o code strumentali)
                     if line.chords_above:
-                        chord_line = line.render_chord_line()
+                        chord_line = _pdf_safe(line.render_chord_line())
                         pdf.cell(0, line_height, chord_line, new_x="LMARGIN", new_y="NEXT")
 
                     pdf.cell(0, line_height, clean_text, new_x="LMARGIN", new_y="NEXT")
@@ -151,7 +170,7 @@ class PDFRenderer:
                         # Accordi in Courier Bold e Rosso scuro per massima leggibilità
                         pdf.set_font("Courier", "B", font_size)
                         pdf.set_text_color(180, 20, 20)
-                        chord_line = line.render_chord_line()
+                        chord_line = _pdf_safe(line.render_chord_line())
                         pdf.cell(0, line_height, chord_line, new_x="LMARGIN", new_y="NEXT")
 
                         pdf.set_font("Courier", "", font_size)

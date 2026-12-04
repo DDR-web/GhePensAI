@@ -59,9 +59,11 @@ import numpy as np
 
 from ghepensai import config
 from ghepensai.models import (
+    AlignedChord,
     AlignedLine,
     ChordEvent,
     ChordTimeline,
+    SongSheet,
     Transcript,
     WordEvent,
 )
@@ -137,9 +139,14 @@ class AlignerConfig:
     assolo_threshold:         float = 8.0
     chord_min_spacing_chars:  int   = 3
     beat_quantize:            bool  = True                          # SNAP alla griglia metrica
-    beat_snap_ms:             float = 0.150                         # tolleranza ±150ms
+    beat_snap_ms:             float = config.SNAP_TOLERANCE_MS / 1000.0  # tolleranza in secondi
+    snap_tolerance_ms:        Optional[float] = None                # override in millisecondi (es. 140)
     max_line_gap_seconds:     float = config.LINE_MAX_GAP_SECONDS   # hard-break su silenzio lungo (v1.6.6)
     lead_in_window:           float = config.CHORD_LEAD_IN_WINDOW   # anticipo accordo sul battere (v2.0)
+
+    def __post_init__(self) -> None:
+        if self.snap_tolerance_ms is not None:
+            self.beat_snap_ms = max(0.02, float(self.snap_tolerance_ms) / 1000.0)
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +185,8 @@ class ChordTextAligner:
 
         # ── Step 3: Allineamento accordi per ogni segmento ────────────────
         aligned: list[AlignedLine] = []
-        for seg in all_segments:
-            aligned.append(self._align_segment(seg, chord_timeline, beat_times))
+        for seg_idx, seg in enumerate(all_segments):
+            aligned.append(self._align_segment(seg, chord_timeline, beat_times, line_index=seg_idx))
 
         n_text  = sum(1 for s in all_segments if not s.is_instrumental)
         n_instr = sum(1 for s in all_segments if s.is_instrumental)
@@ -380,6 +387,7 @@ class ChordTextAligner:
         segment:        _LineSegment,
         chord_timeline: ChordTimeline,
         beat_times:     list[float] | None = None,
+        line_index:     int = 0,
     ) -> AlignedLine:
         overlapping = self._find_overlapping_chords(segment, chord_timeline)
 
@@ -388,25 +396,43 @@ class ChordTextAligner:
                 line_text=segment.text,
                 start_time=segment.start_time,
                 end_time=segment.end_time,
+                words=list(segment.words),
+                chords_detail=[],
             )
 
-        # Calcola posizioni di carattere per ogni accordo
-        pairs: list[tuple[int, str]] = []
+        # Calcola posizioni di carattere per ogni accordo conservando i metadati neurali Top-3
+        rich_items: list[tuple[int, ChordEvent]] = []
         for chord in overlapping:
             pos = self._chord_to_char_position(chord, segment, beat_times)
-            if segment.is_instrumental and pairs and pairs[-1][1] == chord.chord_label:
+            if segment.is_instrumental and rich_items and rich_items[-1][1].chord_label == chord.chord_label:
                 continue
-            pairs.append((pos, chord.chord_label))
+            rich_items.append((pos, chord))
 
-        # Deduplicazione visuale
-        pairs = self._deduplicate_positions(pairs)
+        # Deduplicazione visuale preservando i riferimenti ai ChordEvent originali
+        rich_items = self._deduplicate_rich_items(rich_items)
+
+        details: list[AlignedChord] = []
+        for c_idx, (pos, ev) in enumerate(rich_items):
+            details.append(
+                AlignedChord(
+                    id=f"c_{line_index}_{c_idx}",
+                    chord_label=ev.chord_label,
+                    char_position=max(0, pos),
+                    start_time=ev.start_time,
+                    end_time=ev.end_time,
+                    confidence=ev.confidence,
+                    candidates=list(ev.candidates),
+                )
+            )
 
         return AlignedLine(
             line_text=segment.text,
             start_time=segment.start_time,
             end_time=segment.end_time,
-            chords_above=[label for _, label in pairs],
-            chord_positions=[pos for pos, _ in pairs],
+            chords_above=[d.chord_label for d in details],
+            chord_positions=[d.char_position for d in details],
+            words=list(segment.words),
+            chords_detail=details,
         )
 
     def _find_overlapping_chords(
@@ -558,6 +584,29 @@ class ChordTextAligner:
 
         return result
 
+    def _deduplicate_rich_items(
+        self,
+        items: list[tuple[int, ChordEvent]],
+    ) -> list[tuple[int, ChordEvent]]:
+        """Deduplicazione visuale che preserva i `ChordEvent` completi (candidati Top-3, tempi)."""
+        if not items:
+            return []
+
+        sorted_items = sorted(items, key=lambda x: (x[0], x[1].start_time))
+        result: list[tuple[int, ChordEvent]] = [sorted_items[0]]
+
+        for pos, ev in sorted_items[1:]:
+            prev_pos, prev_ev = result[-1]
+            if ev.chord_label == prev_ev.chord_label and (pos - prev_pos) < 8:
+                continue
+            min_spacing = len(prev_ev.chord_label) + self.cfg.chord_min_spacing_chars
+            if pos - prev_pos < min_spacing:
+                result.append((prev_pos + min_spacing, ev))
+            else:
+                result.append((pos, ev))
+
+        return result
+
 
     @staticmethod
     def _snap_to_grid(t: float, beats: list[float], window: float) -> float:
@@ -591,4 +640,41 @@ def align_chords_to_text(
         min_instrumental_gap=min_instrumental_gap,
     )
     return ChordTextAligner(cfg).align(chord_timeline, transcript, beat_times=beat_times)
+
+
+def apply_chord_edit(
+    song_sheet: SongSheet,
+    chord_id: str,
+    *,
+    new_label: Optional[str] = None,
+    new_char_position: Optional[int] = None,
+    delete: bool = False,
+) -> SongSheet:
+    """
+    Applica in <1ms una modifica interattiva su un singolo accordo del `SongSheet`
+    (cambio da Top-3 IA, label personalizzata, spostamento sillaba ← / → o rimozione).
+    """
+    found = False
+    for sec in song_sheet.sections:
+        for line in sec.lines:
+            for idx, cd in enumerate(line.chords_detail):
+                if cd.id == chord_id:
+                    found = True
+                    if delete:
+                        line.chords_detail.pop(idx)
+                    else:
+                        if new_label is not None and new_label.strip():
+                            cd.chord_label = new_label.strip()
+                        if new_char_position is not None:
+                            cd.char_position = max(0, int(new_char_position))
+                    line.sync_from_details()
+                    break
+            if found:
+                break
+        if found:
+            break
+
+    if not found:
+        raise KeyError(f"Accordo con id '{chord_id}' non trovato nel canzoniere.")
+    return song_sheet
 

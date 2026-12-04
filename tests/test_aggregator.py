@@ -721,14 +721,13 @@ class TestLLMRefiner:
 
         assert result == draft
 
-    def test_call_lm_studio_raises_without_package(self):
-        """Se il package openai non è installato → RuntimeError."""
+    def test_call_lm_studio_is_offline_noop_in_v3(self):
+        """In v3.0 LM Studio e openai sono rimossi: _call_lm_studio è un no-op offline."""
         cfg     = StructureConfig(llm_enabled=True)
         refiner = LLMRefiner(cfg)
 
         with patch.dict("sys.modules", {"openai": None}):
-            with pytest.raises((RuntimeError, ImportError, TypeError)):
-                refiner._call_lm_studio("draft")
+            assert refiner._call_lm_studio("draft") == ""
 
     def test_language_verification_and_correction(self):
         """Verifica che la direttiva [LANGUAGE: XX] corregga song_sheet.language e venga rimossa dal testo."""

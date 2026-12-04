@@ -245,7 +245,10 @@ class BTCChordRecognizer:
         # ── Step 7: Snap ai Beat/Downbeat e filtro durata minima ──────────
         events = self._filter_and_merge_short_events(events)
         if beat_times is not None and len(beat_times) > 0:
-            events = self._snap_events_to_beats(events, beat_times, downbeat_times)
+            snap_tol = max(0.03, float(getattr(config, "SNAP_TOLERANCE_MS", 140)) / 1000.0)
+            events = self._snap_events_to_beats(
+                events, beat_times, downbeat_times, snap_tolerance=snap_tol
+            )
 
         b_list = [round(float(t), 3) for t in beat_times] if beat_times is not None else []
         db_list = [round(float(t), 3) for t in downbeat_times] if downbeat_times is not None else []

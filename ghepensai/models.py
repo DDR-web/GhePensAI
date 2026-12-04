@@ -1,10 +1,11 @@
 """
-GhePensAI — Modelli Dati Condivisi (Pydantic v2)
-=================================================
-Contratti tipizzati che fluiscono tra i 4 moduli della pipeline.
-Ogni fase consuma e produce esclusivamente questi tipi: nessun
-accoppiamento diretto tra separator, chord_detector, transcriber
-e aggregator.
+GhePensAI Studio v3.0 — Modelli Dati Condivisi (Pydantic v2)
+============================================================
+Contratti tipizzati che fluiscono tra i moduli della pipeline e il backend FastAPI:
+  - Fase 1: Canzoniere AI (2-stem, Beat This!, Neural BTC Top-3, Qwen3-ASR, AlignedChord)
+  - Fase 2 (pronto): Sala Prove Mini-Mixer (MixerState, StemChannelState)
+  - Fase 3 (pronto): Spartiti & Tablature (InstrumentScoreMeta)
+  - Progetto persistito unificato: SongProject
 """
 
 from __future__ import annotations
@@ -19,16 +20,16 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class SeparatedTracks(BaseModel):
-    """Output di DemucsAdapter: percorsi ai file WAV separati (4-stem o 6-stem)."""
+    """Output della separazione audio (2-stem per Canzoniere, 4/6-stem on-demand)."""
 
     vocals_path: str = Field(..., description="Percorso assoluto alla traccia vocals.wav")
     accompaniment_path: str = Field(
-        ..., description="Percorso assoluto alla traccia 'other' o mix armonico."
+        ..., description="Percorso assoluto alla traccia instrumental.wav o other.wav."
     )
     bass_path: Optional[str] = Field(None, description="Traccia bass.wav (4-stem / 6-stem).")
     drums_path: Optional[str] = Field(None, description="Traccia drums.wav (4-stem / 6-stem).")
-    guitar_path: Optional[str] = Field(None, description="Traccia guitar.wav (6-stem htdemucs_6s).")
-    piano_path: Optional[str] = Field(None, description="Traccia piano.wav (6-stem htdemucs_6s).")
+    guitar_path: Optional[str] = Field(None, description="Traccia guitar.wav (6-stem).")
+    piano_path: Optional[str] = Field(None, description="Traccia piano.wav (6-stem).")
     sample_rate: int = Field(..., ge=8000, le=192000, description="Sample rate in Hz.")
     duration_seconds: float = Field(..., gt=0.0, description="Durata totale in secondi.")
     source_path: str = Field(..., description="Percorso al file audio originale.")
@@ -39,8 +40,15 @@ class SeparatedTracks(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class ChordCandidate(BaseModel):
+    """Una singola ipotesi accordo con probabilità dal classificatore neurale BTC."""
+
+    chord_label: str = Field(..., description="Etichetta accordo (es. 'F', 'Dm7', 'Fmaj7').")
+    confidence: float = Field(..., ge=0.0, le=1.0, description="Probabilità stimata [0, 1].")
+
+
 class ChordEvent(BaseModel):
-    """Un accordo rilevato con la sua finestra temporale."""
+    """Un accordo rilevato con finestra temporale e candidati alternativi Top-3."""
 
     start_time: float = Field(..., ge=0.0, description="Inizio accordo in secondi.")
     end_time: float = Field(..., gt=0.0, description="Fine accordo in secondi.")
@@ -49,6 +57,10 @@ class ChordEvent(BaseModel):
     )
     confidence: float = Field(
         default=1.0, ge=0.0, le=1.0, description="Confidenza del riconoscimento [0, 1]."
+    )
+    candidates: list[ChordCandidate] = Field(
+        default_factory=list,
+        description="Top-3 accordi candidati dal modello neurale con probabilità.",
     )
 
     @field_validator("end_time")
@@ -64,7 +76,7 @@ class ChordEvent(BaseModel):
 
 
 class ChordTimeline(BaseModel):
-    """Output completo di ChordDetector."""
+    """Output completo di ChordDetector / NeuralBTCChordRecognizer."""
 
     bpm: float = Field(..., gt=0.0, description="BPM medio stimato del brano.")
     bpm_confidence: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -99,7 +111,7 @@ class WordEvent(BaseModel):
 
 
 class Transcript(BaseModel):
-    """Output completo del modulo Transcriber (Hybrid LRCLIB / Qwen3-ASR / Whisper)."""
+    """Output completo del modulo Transcriber (Qwen3-ASR + ForcedAligner / Whisper / Manual)."""
 
     language: str = Field(default="it", description="Lingua rilevata o impostata.")
     language_probability: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -107,17 +119,29 @@ class Transcript(BaseModel):
     raw_text: str = Field(default="", description="Testo grezzo completo del brano.")
     lyrics_source: str = Field(
         default="asr",
-        description="Origine del testo ('lrclib_synced', 'lrclib_plain', 'local_file', 'manual', 'qwen3_asr', 'whisper').",
+        description="Origine del testo ('qwen3_asr', 'whisper', 'local_lrc', 'local_txt', 'manual', 'lrclib_synced', 'lrclib_plain').",
     )
 
 
 # ---------------------------------------------------------------------------
-# FASE 4 — Aggregazione & Rendering
+# FASE 4 — Aggregazione, Editing Interattivo & Rendering
 # ---------------------------------------------------------------------------
 
 
+class AlignedChord(BaseModel):
+    """Singolo accordo posizionato su una riga del canzoniere, modificabile via UI."""
+
+    id: str = Field(..., description="Identificativo univoco dell'accordo nel canzoniere.")
+    chord_label: str = Field(..., description="Etichetta accordo (notazione internazionale base).")
+    char_position: int = Field(..., ge=0, description="Colonna carattere sulla riga di testo.")
+    start_time: float = Field(..., ge=0.0, description="Inizio temporale in secondi.")
+    end_time: float = Field(..., gt=0.0, description="Fine temporale in secondi.")
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    candidates: list[ChordCandidate] = Field(default_factory=list)
+
+
 class AlignedLine(BaseModel):
-    """Una linea di testo con gli accordi posizionati sopra."""
+    """Una linea di testo con gli accordi posizionati sopra e metadati interattivi."""
 
     line_text: str = Field(..., description="Testo della linea (es. 'Oggi piove e il sole').")
     start_time: float = Field(..., ge=0.0)
@@ -130,11 +154,30 @@ class AlignedLine(BaseModel):
         default_factory=list,
         description="Indici di carattere (colonna) dove inserire ogni accordo nel testo.",
     )
+    words: list[WordEvent] = Field(
+        default_factory=list,
+        description="WordEvent della riga per click-to-seek e karaoke highlight.",
+    )
+    chords_detail: list[AlignedChord] = Field(
+        default_factory=list,
+        description="Dettagli completi di ciascun accordo (ID, timing, Top-3 candidati).",
+    )
+
+    def sync_from_details(self) -> None:
+        """Sincronizza `chords_above` e `chord_positions` a partire da `chords_detail`."""
+        ordered = sorted(self.chords_detail, key=lambda c: (c.char_position, c.start_time))
+        self.chords_detail = ordered
+        self.chords_above = [c.chord_label for c in ordered]
+        self.chord_positions = [c.char_position for c in ordered]
 
     @property
     def clean_line_text(self) -> str:
         """Restituisce il testo della linea ripulito da token di tracciamento interni."""
-        return self.line_text.replace(" __INSTRUMENTAL_ZONE__", "").replace("__INSTRUMENTAL_ZONE__", "").rstrip()
+        return (
+            self.line_text.replace(" __INSTRUMENTAL_ZONE__", "")
+            .replace("__INSTRUMENTAL_ZONE__", "")
+            .rstrip()
+        )
 
     def render_chord_line(self) -> str:
         """Genera la riga con gli accordi allineati sopra il testo (stile canzoniere)."""
@@ -156,7 +199,7 @@ class AlignedLine(BaseModel):
 
 
 class SongSection(BaseModel):
-    """Una sezione del brano (Intro, Strofa, Ritornello, Bridge...)."""
+    """Una sezione del brano (Intro, Strofa, Ritornello, Ponte, Assolo...)."""
 
     label: str = Field(..., description="Etichetta della sezione (es. 'Strofa A', 'Ritornello').")
     start_time: float = Field(..., ge=0.0)
@@ -168,7 +211,7 @@ class SongSection(BaseModel):
 
 
 class SongSheet(BaseModel):
-    """Documento finale del canzoniere — input per il renderer Markdown."""
+    """Documento finale del canzoniere — input per Markdown, PDF, ChordPro e Studio UI."""
 
     title: str = Field(default="Brano Sconosciuto")
     bpm: float = Field(..., gt=0.0)
@@ -178,3 +221,56 @@ class SongSheet(BaseModel):
     sections: list[SongSection] = Field(default_factory=list)
     source_audio: str = Field(default="", description="Percorso del file audio originale.")
     generated_at: Optional[str] = None  # ISO timestamp
+
+
+# ---------------------------------------------------------------------------
+# FASE 2 & FASE 3 READY — Contratti Mini-Mixer, Spartiti & Progetto Unificato
+# ---------------------------------------------------------------------------
+
+
+class StemChannelState(BaseModel):
+    """Stato di un canale nel Mini-Mixer da Sala Prove (Fase 2)."""
+
+    stem_name: str = Field(..., description="vocals | guitar | bass | drums | piano | other")
+    volume_db: float = Field(default=0.0, ge=-60.0, le=12.0)
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0)
+    mute: bool = False
+    solo: bool = False
+    warmth: float = Field(default=0.0, ge=0.0, le=100.0)
+    punch: float = Field(default=0.0, ge=0.0, le=100.0)
+    space: float = Field(default=0.0, ge=0.0, le=100.0)
+    dereverb: bool = False
+
+
+class MixerState(BaseModel):
+    """Configurazione complessiva del Mini-Mixer per il progetto (Fase 2)."""
+
+    preset: str = Field(default="clean_demo")
+    target_lufs: float = Field(default=-14.0, ge=-24.0, le=-6.0)
+    channels: dict[str, StemChannelState] = Field(default_factory=dict)
+
+
+class InstrumentScoreMeta(BaseModel):
+    """Metadati di uno spartito/tablatura generato per uno strumento (Fase 3)."""
+
+    instrument: str = Field(..., description="guitar | bass | piano | drums | vocals")
+    tuning: str = Field(default="E-A-D-G-B-E")
+    musicxml_path: Optional[str] = None
+    gp5_path: Optional[str] = None
+    midi_path: Optional[str] = None
+    pdf_path: Optional[str] = None
+
+
+class SongProject(BaseModel):
+    """Progetto unificato persistito su disco da GhePensAI Studio v3.0."""
+
+    project_id: str
+    title: str
+    created_at: str
+    tier_used: str = "studio"
+    separated_tracks: SeparatedTracks
+    chord_timeline: ChordTimeline
+    transcript: Transcript
+    song_sheet: SongSheet
+    mixer_state: MixerState = Field(default_factory=MixerState)
+    scores: list[InstrumentScoreMeta] = Field(default_factory=list)

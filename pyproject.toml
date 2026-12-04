@@ -4,31 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "2.0.0"
-description = "Automazione del workflow musicale per band: da audio grezzo a canzoniere Markdown e PDF con AI SOTA."
+version = "3.0.0"
+description = "GhePensAI Studio 3.0 — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [{ name = "GhePensAI Team" }]
-keywords = ["music", "chord-detection", "speech-to-text", "MIR", "qwen3-asr", "whisper", "demucs", "roformer", "btc"]
+keywords = ["music", "chord-detection", "speech-to-text", "MIR", "qwen3-asr", "roformer", "btc", "fastapi"]
 
-# ---------------------------------------------------------------------------
-# CORE DEPENDENCIES
-# ---------------------------------------------------------------------------
 dependencies = [
-    # ── Audio Separation ────────────────────────────────────────────────────
-    # Demucs 4.x (HTDemucs / HTDemucs-6s) + audio-separator (Mel-Band RoFormer)
-    "demucs>=4.0.0",
+    # ── Core ML & Audio Separation ──────────────────────────────────────────
     "torch>=2.1.0",
     "torchaudio>=2.1.0",
-
-    # ── Accelerazione AMD via DirectML (solo su Windows) ────────────────────
+    "demucs>=4.0.0",
+    "audio-separator>=0.28.0",
     "torch-directml>=0.2.0; sys_platform == 'win32'",
 
     # ── Speech-To-Text & Forced Alignment ───────────────────────────────────
+    "qwen-asr>=0.0.5",
     "faster-whisper>=1.0.0",
+    "transformers>=4.45.0",
+    "huggingface_hub>=0.25.0",
 
-    # ── MIR — Chord Detection, Beat This! & BPM ─────────────────────────────
+    # ── MIR — Neural BTC Chords, Beat This! & BPM ───────────────────────────
+    "beat-this>=1.0.0",
     "librosa>=0.10.1",
     "numpy>=1.24.0",
     "scipy>=1.11.0",
@@ -40,25 +39,21 @@ dependencies = [
     "audioop-lts>=0.2.1; python_version >= '3.13'",
     "ffmpeg-python>=0.2.0",
 
-    # ── LLM Locale & LRCLIB Lyrics Fetcher ──────────────────────────────────
-    "openai>=1.0.0",
+    # ── Local Studio Server (FastAPI) & HTTP ────────────────────────────────
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "python-multipart>=0.0.9",
     "httpx>=0.25.0",
 
-    # ── Data Contracts ───────────────────────────────────────────────────────
+    # ── Data Contracts, CLI & Utilities ─────────────────────────────────────
     "pydantic>=2.5.0",
-
-    # ── CLI & UX ────────────────────────────────────────────────────────────
     "typer>=0.12.0",
     "rich>=13.7.0",
-
-    # ── Utilities & PDF ─────────────────────────────────────────────────────
     "python-dotenv>=1.0.0",
+
+    # ── PDF & Setlist Rendering ─────────────────────────────────────────────
     "fpdf2>=2.7.0",
     "pypdf>=4.0.0",
-
-    # ── GUI ─────────────────────────────────────────────────────────────────
-    "customtkinter>=5.2.0",
-    "tkinterdnd2>=0.3.0",
     "Pillow>=10.0.0",
     "PyMuPDF>=1.23.0",
 ]
@@ -66,9 +61,6 @@ dependencies = [
 [project.scripts]
 ghepensai = "ghepensai.cli:main"
 
-# ---------------------------------------------------------------------------
-# OPTIONAL / DEVELOPMENT
-# ---------------------------------------------------------------------------
 [project.optional-dependencies]
 dev = [
     "pytest>=8.1.0",
@@ -82,9 +74,6 @@ dev = [
 where = ["."]
 include = ["ghepensai*"]
 
-# ---------------------------------------------------------------------------
-# TOOL CONFIGS
-# ---------------------------------------------------------------------------
 [tool.ruff]
 line-length = 100
 target-version = "py310"
@@ -101,12 +90,9 @@ target-version = ["py310", "py311", "py312"]
 testpaths = ["tests"]
 addopts = "-v --cov=ghepensai --cov-report=term-missing"
 filterwarnings = [
-    # urllib3/requests version mismatch — innocuo, sopprimi il rumore
     "ignore:.*urllib3.*:UserWarning",
     "ignore:.*chardet.*:UserWarning",
     "ignore:.*charset_normalizer.*:UserWarning",
-    # pydub usa audioop deprecato in Python 3.12 — noto, non bloccante
     "ignore:'audioop' is deprecated:DeprecationWarning",
-    # librosa pitch tuning su segnale vuoto (test sintetici)
     "ignore:Trying to estimate tuning from empty frequency set:UserWarning",
 ]

@@ -85,10 +85,10 @@ class StructureConfig:
     similarity_threshold:      float = 0.65
     min_repeats_for_chorus:    int   = 2
     llm_enabled:               bool  = False
-    llm_model:                 str   = config.LM_STUDIO_MODEL
-    llm_base_url:              str   = config.LM_STUDIO_BASE_URL
-    llm_api_key:               str   = config.LM_STUDIO_API_KEY
-    llm_timeout:               int   = config.LM_STUDIO_TIMEOUT
+    llm_model:                 str   = ""
+    llm_base_url:              str   = ""
+    llm_api_key:               str   = ""
+    llm_timeout:               int   = 30
     llm_temperature:           float = 0.0     # Decodifica greedy pura — zero campionamento stocastico
 
 # ---------------------------------------------------------------------------
@@ -118,6 +118,8 @@ class StructureDetector:
         duration_seconds: float = 0.0,
         source_audio:     str   = "",
         language:         str   = "it",
+        frame_embeddings: Optional[np.ndarray] = None,
+        frame_times:      Optional[np.ndarray] = None,
     ) -> SongSheet:
         """
         Analizza la sequenza di AlignedLine e produce un SongSheet strutturato.
@@ -162,8 +164,17 @@ class StructureDetector:
         # ── 2. Fingerprint armonico ───────────────────────────────────────
         fingerprints = [self._compute_fingerprint(g) for g in groups]
 
-        # ── 3. Self-Similarity Matrix ─────────────────────────────────────
+        # ── 3. Self-Similarity Matrix (Armonica + Embedding Transformer BTC) ──
         ssm = self._compute_ssm(fingerprints)
+        if (
+            frame_embeddings is not None
+            and frame_times is not None
+            and len(frame_times) > 0
+            and len(groups) > 1
+        ):
+            emb_ssm = self._compute_embedding_ssm(groups, frame_embeddings, frame_times)
+            ssm = (0.55 * ssm + 0.45 * emb_ssm).astype(np.float32)
+            np.fill_diagonal(ssm, 1.0)
         logger.debug("SSM calcolata: %dx%d chunk", n, n)
 
         # ── 4. Union-Find clustering ──────────────────────────────────────
@@ -195,38 +206,105 @@ class StructureDetector:
         lines: list[AlignedLine],
     ) -> list[list[AlignedLine]]:
         """
-        Divide le AlignedLine in chunk di fino a group_size righe, isolando
-        sempre le linee strumentali ([Strumentale], [Assolo], [Instrumental / Outro])
-        e rispettando le pause tra stanze (>= 1.8s).
+        Divide le AlignedLine in chunk fino a group_size righe:
+          - Isola sempre le linee strumentali ([Strumentale], [Assolo], [Instrumental / Outro]).
+          - Rispetta le pause tra stanze (>= 1.8s).
+          - v3.0 Refrain Boundary Guard: separa sempre i versi ricorrenti (es. pre-ritornello
+            o ritornello che si ripete nel brano) dai versi narrativi della strofa, evitando
+            di lasciare la prima riga del ritornello intrappolata in coda alla strofa precedente.
         """
         if not lines:
             return []
+
+        recurring_flags = self._detect_recurring_lyric_lines(lines)
         gs = self.cfg.group_size
         groups: list[list[AlignedLine]] = []
         current_group: list[AlignedLine] = []
+        current_is_recurring: Optional[bool] = None
 
-        for line in lines:
+        for idx, line in enumerate(lines):
             is_instr = line.line_text.strip().startswith("[")
             if is_instr:
                 if current_group:
                     groups.append(current_group)
                     current_group = []
+                    current_is_recurring = None
                 groups.append([line])
                 continue
 
+            is_rec = recurring_flags[idx]
             if current_group:
                 gap = line.start_time - current_group[-1].end_time
-                if len(current_group) >= gs or gap >= 1.8:
+                recurrence_flip = (
+                    current_is_recurring is not None and is_rec != current_is_recurring
+                )
+                if len(current_group) >= gs or gap >= 1.8 or recurrence_flip:
                     groups.append(current_group)
                     current_group = [line]
+                    current_is_recurring = is_rec
                 else:
                     current_group.append(line)
             else:
                 current_group = [line]
+                current_is_recurring = is_rec
 
         if current_group:
             groups.append(current_group)
         return groups
+
+    @staticmethod
+    def _detect_recurring_lyric_lines(lines: list[AlignedLine], sim_thresh: float = 0.78) -> list[bool]:
+        """Individua quali righe cantate si ripetono in punti diversi del brano (ritornello/refrain)."""
+        import difflib
+        import re as _re
+
+        n = len(lines)
+        flags = [False] * n
+        norm_texts: list[str] = []
+        for ln in lines:
+            txt = ln.clean_line_text.strip()
+            if not txt or txt.startswith("["):
+                norm_texts.append("")
+            else:
+                norm_texts.append(_re.sub(r"[^a-z0-9àèéìòùü\s]", "", txt.lower()).strip())
+
+        for i in range(n):
+            if len(norm_texts[i]) < 6:
+                continue
+            for j in range(i + 2, n):
+                if len(norm_texts[j]) < 6:
+                    continue
+                # Deve trovarsi a distanza temporale >= 8s o separata da almeno 2 righe
+                if abs(lines[j].start_time - lines[i].start_time) < 6.0 and (j - i) < 3:
+                    continue
+                ratio = difflib.SequenceMatcher(None, norm_texts[i], norm_texts[j]).ratio()
+                if ratio >= sim_thresh:
+                    flags[i] = True
+                    flags[j] = True
+        return flags
+
+    @staticmethod
+    def _compute_embedding_ssm(
+        groups: list[list[AlignedLine]],
+        frame_embeddings: np.ndarray,
+        frame_times: np.ndarray,
+    ) -> np.ndarray:
+        """Calcola la SSM a coseno sugli embedding Transformer 128-dim del modello neurale BTC."""
+        n = len(groups)
+        vecs = np.zeros((n, frame_embeddings.shape[1]), dtype=np.float32)
+        for i, grp in enumerate(groups):
+            t0, t1 = grp[0].start_time, grp[-1].end_time
+            i0 = int(np.searchsorted(frame_times, t0))
+            i1 = max(i0 + 1, int(np.searchsorted(frame_times, t1)))
+            sl = frame_embeddings[min(i0, len(frame_embeddings) - 1) : min(i1, len(frame_embeddings))]
+            if len(sl) > 0:
+                v = sl.mean(axis=0)
+                norm = float(np.linalg.norm(v))
+                if norm > 1e-6:
+                    vecs[i] = v / norm
+        sim = np.clip(vecs @ vecs.T, 0.0, 1.0)
+        np.fill_diagonal(sim, 1.0)
+        return sim.astype(np.float32)
 
     # ── Fingerprint armonico ──────────────────────────────────────────────
 
@@ -775,38 +853,8 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
     # ── Helper: Doppio Passaggio e Snapping ──────────────────────────────────
 
     def _call_lm_studio_phase1(self, raw_transcript: str) -> str:
-        """Invoca LM Studio per generare la mappa strutturale (Fase 1)."""
-        try:
-            from openai import OpenAI
-        except ImportError as exc:
-            raise RuntimeError(
-                "openai non installato. Esegui: pip install openai"
-            ) from exc
-
-        client = OpenAI(
-            base_url=self.cfg.llm_base_url,
-            api_key=self.cfg.llm_api_key,
-            timeout=float(self.cfg.llm_timeout),
-        )
-
-        response = client.chat.completions.create(
-            model=self.cfg.llm_model,
-            messages=[
-                {"role": "system", "content": self._FASE1_SYSTEM_PROMPT},
-                {"role": "user",   "content": f"/no_think\n{raw_transcript}"},
-            ],
-            temperature=self.cfg.llm_temperature,
-            max_tokens=2048,
-            extra_body={
-                "chat_template_kwargs": {"enable_thinking": False},
-                "reasoning_effort": "none",
-            },
-        )
-
-        import re as _re
-        content = response.choices[0].message.content or ""
-        content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL)
-        return content.strip()
+        """Deprecated in v3.0 (100% locale senza LM Studio)."""
+        return ""
 
     @staticmethod
     def _parse_structural_map(map_text: str) -> list[dict]:
@@ -1482,56 +1530,8 @@ Return ONLY the final Markdown document. No explanations, no preamble, no ```mar
         return refined
 
     def _call_lm_studio(self, markdown_draft: str) -> str:
-        """
-        Chiama LM Studio tramite il client ufficiale OpenAI (openai>=1.0).
-
-        LM Studio espone un endpoint /v1/chat/completions OpenAI-compatible.
-        L'API key "lm-studio" è un placeholder obbligatorio ma ignorato dal server.
-        La temperature 0.1 garantisce output quasi-deterministico: fondamentale
-        per evitare che il modello "improvvisi" parole o accordi non presenti.
-
-        Args:
-            markdown_draft: Bozza Markdown da raffinare.
-
-        Returns:
-            Markdown raffinato restituito da LM Studio.
-
-        Raises:
-            RuntimeError:  Se il package openai non è installato.
-            openai.APIConnectionError: Se LM Studio non è raggiungibile.
-            Exception:     Qualsiasi altro errore di rete o API.
-        """
-        try:
-            from openai import OpenAI  # type: ignore[import]
-        except ImportError as exc:
-            raise RuntimeError(
-                "openai non installato. Esegui: pip install openai"
-            ) from exc
-
-        client = OpenAI(
-            base_url=self.cfg.llm_base_url,   # http://localhost:1234/v1
-            api_key=self.cfg.llm_api_key,      # placeholder richiesto dall'SDK
-            timeout=float(self.cfg.llm_timeout),
-        )
-
-        response = client.chat.completions.create(
-            model=self.cfg.llm_model,
-            messages=[
-                {"role": "system", "content": self._SYSTEM_PROMPT},
-                {"role": "user",   "content": f"/no_think\n{markdown_draft}"},
-            ],
-            temperature=self.cfg.llm_temperature,
-            max_tokens=4096,
-            extra_body={
-                "chat_template_kwargs": {"enable_thinking": False},
-                "reasoning_effort": "none",
-            },
-        )
-
-        import re as _re
-        content = response.choices[0].message.content or ""
-        content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL)
-        return content.strip()
+        """Deprecated in v3.0 (100% locale senza LM Studio)."""
+        return ""
 
 
 # ---------------------------------------------------------------------------

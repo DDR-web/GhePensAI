@@ -1,35 +1,32 @@
 """
-GhePensAI — Fase 3B: Qwen3-ASR + Qwen3-ForcedAligner & Hybrid Transcriber (v2.0)
-================================================================================
-Integra la famiglia **Qwen3-ASR (`Qwen/Qwen3-ASR-1.7B`)** e **Qwen3-ForcedAligner
-(`Qwen/Qwen3-ForcedAligner-0.6B`)** su GPU (AMD ROCm / NVIDIA CUDA / Apple MPS)
-o CPU, orchestrando la pipeline ibrida a 3 livelli:
-  1. **Lookup Testo Ufficiale / Manuale**: LRCLIB (`syncedLyrics` o `plainLyrics`),
-     file `.lrc`/`.txt` locale o testo incollato/modificato dall'utente nella GUI.
-  2. **Allineamento Forzato / Ancoraggio Acustico**:
-     - Se i pesi di `Qwen3-ForcedAligner-0.6B` sono presenti o richiesti (`engine="qwen3"`),
-       allinea sillaba-per-sillaba il testo alla traccia vocale su GPU ROCm/CUDA.
-     - In modalità `"hybrid"` (default), combina i timestamp vocali ad alta precisione
-       con il testo ufficiale LRCLIB/LRC tramite `align_synced_lrc_with_asr_words` e
-       `align_plain_lyrics_with_asr_words`.
-  3. **Ri-allineamento Istantaneo (<1 secondo)**:
-     - `realign_transcript_with_custom_lyrics()` permette alla GUI di correggere o
-       incollare il testo di qualsiasi canzone e ricalcolare l'intero canzoniere in
-       meno di 1 secondo senza rieseguire Demucs o Whisper!
+GhePensAI Studio v3.0 — Local Multilingual Singing ASR & Forced Alignment
+=========================================================================
+Motore principale 100% locale per la trascrizione del cantato in qualsiasi lingua:
+  - Tier STUDIO:   `Qwen/Qwen3-ASR-1.7B` + `Qwen/Qwen3-ForcedAligner-0.6B` (bf16/fp16 su GPU ROCm/CUDA/MPS)
+  - Tier PORTABLE: `Qwen/Qwen3-ASR-0.6B` + `Qwen/Qwen3-ForcedAligner-0.6B`
+  - Auto-detection reale della lingua (`language=None` — mai forzare `"it"` su brani stranieri!)
+  - Chunking automatico su silenzi per brani > 4m20s (limite finestra 5 min del ForcedAligner)
+  - Vocal RMS silence gate (`<-48 dBFS`) + filtro anti-loop n-gram per zero allucinazioni sugli assoli
+  - Fallback trasparente su `faster-whisper` se `qwen_asr` non è disponibile
+  - Politica 100% Offline di default (`enable_lrclib=False`; LRCLIB solo su richiesta esplicita)
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sys
+import tempfile
 import types
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+import soundfile as sf
 import torch
 
 from ghepensai import config
-from ghepensai.hardware import HardwareBackendManager
+from ghepensai.hardware import HardwareBackendManager, PerformanceTier
 from ghepensai.models import Transcript, WordEvent
 from ghepensai.transcriber.lyrics_fetcher import (
     FetchedLyrics,
@@ -45,7 +42,7 @@ from ghepensai.transcriber.whisper_adapter import (
 
 logger = logging.getLogger(__name__)
 
-# Mappa codici ISO 639-1 verso i nomi lingua attesi da Qwen3-ASR / ForcedAligner
+# Mappa completa delle 30 lingue core supportate da Qwen3-ASR
 _ISO_TO_QWEN_LANG: dict[str, str] = {
     "it": "Italian",
     "en": "English",
@@ -56,15 +53,53 @@ _ISO_TO_QWEN_LANG: dict[str, str] = {
     "ja": "Japanese",
     "ko": "Korean",
     "zh": "Chinese",
+    "yue": "Cantonese",
     "ru": "Russian",
+    "ar": "Arabic",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "tr": "Turkish",
+    "sv": "Swedish",
+    "da": "Danish",
+    "fi": "Finnish",
+    "no": "Norwegian",
+    "cs": "Czech",
+    "el": "Greek",
+    "hu": "Hungarian",
+    "ro": "Romanian",
+    "uk": "Ukrainian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "ms": "Malay",
+    "hi": "Hindi",
+    "fa": "Persian",
 }
+
+_QWEN_LANG_TO_ISO: dict[str, str] = {v.lower(): k for k, v in _ISO_TO_QWEN_LANG.items()}
+
+# Le 11 lingue supportate nativamente da Qwen3-ForcedAligner-0.6B
+_FORCED_ALIGNER_LANGS: frozenset[str] = frozenset({
+    "it", "en", "es", "fr", "de", "pt", "ja", "ko", "zh", "yue", "ru",
+})
+
+# Stopword leggere per identificazione lingua se il risultato ASR non espone .language
+_STOPWORDS: dict[str, frozenset[str]] = {
+    "en": frozenset({"the", "and", "you", "your", "from", "with", "that", "this", "for", "are", "was", "have", "not", "all", "into", "dream"}),
+    "it": frozenset({"che", "non", "per", "una", "con", "sono", "come", "tutto", "della", "nella", "questo", "quello", "anche", "perché", "quando", "sempre"}),
+    "es": frozenset({"que", "los", "las", "por", "para", "con", "una", "como", "pero", "todo", "cuando", "porque", "donde", "eres", "estoy"}),
+    "fr": frozenset({"les", "des", "que", "pour", "dans", "avec", "une", "pas", "tout", "comme", "mais", "vous", "nous", "suis", "est"}),
+    "de": frozenset({"und", "der", "die", "das", "nicht", "ich", "ein", "eine", "mit", "auf", "für", "ist", "wir", "aber", "wenn"}),
+    "pt": frozenset({"que", "não", "com", "uma", "para", "por", "como", "mas", "tudo", "você", "quando", "meu", "minha", "está"}),
+}
+
+# Limite di sicurezza finestra Qwen3-ForcedAligner (< 5 minuti)
+MAX_ALIGNER_CHUNK_SEC = 240.0
+LONG_AUDIO_THRESHOLD_SEC = 260.0
 
 
 def _ensure_qwen_asr_compat() -> None:
-    """
-    Garantisce che `qwen_asr` possa essere importato anche su Linux senza `nagisa`
-    (usato solo per il giapponese) registrando uno stub leggero se assente.
-    """
+    """Stub leggero di `nagisa` su Linux per permettere l'import di `qwen_asr`."""
     if "nagisa" not in sys.modules:
         try:
             import nagisa  # noqa: F401
@@ -74,50 +109,177 @@ def _ensure_qwen_asr_compat() -> None:
             sys.modules["nagisa"] = stub
 
 
+def detect_language_from_text(text: str, explicit_lang: Optional[str] = None) -> str:
+    """Rileva codice ISO 639-1 da testo trascritto (script Unicode + stopword)."""
+    if explicit_lang:
+        low = explicit_lang.strip().lower()
+        if low in _ISO_TO_QWEN_LANG:
+            return low
+        if low in _QWEN_LANG_TO_ISO:
+            return _QWEN_LANG_TO_ISO[low]
+        if len(low) == 2:
+            return low
+
+    if not text or not text.strip():
+        return "en"
+
+    # Script non latini
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    if re.search(r"[\u0400-\u04ff]", text):
+        return "ru"
+    if re.search(r"[\u0600-\u06ff]", text):
+        return "ar"
+    if re.search(r"[\u0370-\u03ff]", text):
+        return "el"
+
+    tokens = re.findall(r"[a-zàèéìòùüñçß']+", text.lower())
+    if not tokens:
+        return "en"
+
+    scores = {lang: sum(1 for t in tokens if t in sw) for lang, sw in _STOPWORDS.items()}
+    best_lang, best_hits = max(scores.items(), key=lambda kv: kv[1])
+    return best_lang if best_hits > 0 else "en"
+
+
+def filter_silent_vocal_words(
+    words: list[WordEvent],
+    vocals_path: str | Path,
+    silence_db_threshold: float = -48.0,
+) -> list[WordEvent]:
+    """
+    Vocal RMS Silence Gate: scarta parole fantasma emesse dall'ASR in intervalli
+    in cui la traccia `vocals.wav` è praticamente muta (`< -48 dBFS`).
+    """
+    if not words:
+        return words
+    p = Path(vocals_path)
+    if not p.exists():
+        return words
+    try:
+        sig, sr = sf.read(str(p), dtype="float32", always_2d=True)
+        mono = sig.mean(axis=1) if sig.shape[1] > 1 else sig[:, 0]
+        if len(mono) == 0 or float(np.max(np.abs(mono))) < 1e-6:
+            # File sintetico interamente silenzioso (es. test unitari): non filtrare tutto
+            return words
+    except Exception:
+        return words
+
+    lin_thresh = 10.0 ** (silence_db_threshold / 20.0)
+    kept: list[WordEvent] = []
+    n_samples = len(mono)
+    for w in words:
+        i0 = max(0, int(w.start_time * sr))
+        i1 = min(n_samples, max(i0 + 1, int(w.end_time * sr)))
+        seg = mono[i0:i1]
+        if len(seg) == 0:
+            continue
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        if rms >= lin_thresh:
+            kept.append(w)
+
+    # Evita di svuotare un intero transcript se la traccia vocals era registrata bassissima
+    if words and not kept:
+        return words
+    return kept
+
+
+def find_silence_chunk_boundaries(
+    vocals_path: str | Path,
+    max_chunk_sec: float = MAX_ALIGNER_CHUNK_SEC,
+) -> list[tuple[float, float]]:
+    """
+    Suddivide un file audio lungo (> 260s) in finestre `<= max_chunk_sec` tagliando
+    in corrispondenza dei minimi di energia RMS (silenzio/pausa tra strofe).
+    """
+    info = sf.info(str(vocals_path))
+    total_dur = float(info.duration)
+    if total_dur <= LONG_AUDIO_THRESHOLD_SEC:
+        return [(0.0, total_dur)]
+
+    sig, sr = sf.read(str(vocals_path), dtype="float32", always_2d=True)
+    mono = sig.mean(axis=1) if sig.shape[1] > 1 else sig[:, 0]
+
+    # Calcola energia RMS a finestre di 250ms
+    win = max(1, int(sr * 0.25))
+    n_wins = len(mono) // win
+    if n_wins < 4:
+        return [(0.0, total_dur)]
+    trimmed = mono[: n_wins * win].reshape(n_wins, win)
+    rms = np.sqrt(np.mean(trimmed * trimmed, axis=1))
+
+    chunks: list[tuple[float, float]] = []
+    cur_start = 0.0
+    while cur_start + LONG_AUDIO_THRESHOLD_SEC < total_dur:
+        target = cur_start + max_chunk_sec
+        # Cerca il punto più silenzioso nella finestra [target - 35s, target]
+        w_lo = max(int((cur_start + 30.0) / 0.25), int((target - 35.0) / 0.25))
+        w_hi = min(n_wins - 1, int(target / 0.25))
+        if w_hi > w_lo:
+            best_w = w_lo + int(np.argmin(rms[w_lo : w_hi + 1]))
+            split_t = round(best_w * 0.25, 3)
+        else:
+            split_t = round(target, 3)
+        chunks.append((cur_start, split_t))
+        cur_start = split_t
+    chunks.append((cur_start, total_dur))
+    return chunks
+
+
 class Qwen3ASRAdapter:
     """
-    Adattatore per `Qwen/Qwen3-ASR-1.7B` e `Qwen/Qwen3-ForcedAligner-0.6B`.
-    Supporta GPU AMD ROCm (RX 7800 XT), NVIDIA CUDA, Apple MPS e CPU.
+    Adattatore v3.0 per `Qwen/Qwen3-ASR-1.7B` (Studio), `Qwen/Qwen3-ASR-0.6B` (Portable)
+    e `Qwen/Qwen3-ForcedAligner-0.6B`.
     """
 
     def __init__(
         self,
-        asr_model_name: str = config.QWEN_ASR_MODEL,
+        asr_model_name: Optional[str] = None,
         aligner_model_name: str = config.QWEN_ALIGNER_MODEL,
-        device: str = config.QWEN_ASR_DEVICE,
+        device: Optional[str] = None,
+        tier: Optional[str | PerformanceTier] = None,
     ) -> None:
-        self.asr_model_name = asr_model_name
+        resolved_tier = HardwareBackendManager.resolve_tier(tier)
+        self.tier = resolved_tier
+        self.asr_model_name = asr_model_name or (
+            config.QWEN_ASR_STUDIO_MODEL
+            if resolved_tier == PerformanceTier.STUDIO
+            else config.QWEN_ASR_PORTABLE_MODEL
+        )
         self.aligner_model_name = aligner_model_name
-        self.device = device
+        self.device = device or HardwareBackendManager.get_device_for_task("qwen_asr")
         self._asr_model = None
         self._aligner_model = None
+
+    def _resolve_dtype(self) -> torch.dtype:
+        hw = HardwareBackendManager.detect_profile()
+        if self.device.startswith("cuda"):
+            return torch.bfloat16 if hw.supports_bf16 else torch.float16
+        if self.device == "mps":
+            return torch.float16
+        return torch.float32
 
     @staticmethod
     def is_model_cached_locally(repo_id: str) -> bool:
         """Verifica se un modello HuggingFace è già scaricato nella cache locale."""
-        hf_cache = Path.home() / ".cache" / "huggingface" / "hub"
         folder_name = "models--" + repo_id.replace("/", "--")
-        local_dir = hf_cache / folder_name
-        gp_dir = config.CACHE_DIR / "qwen_asr" / folder_name
-        return (local_dir.exists() and any(local_dir.iterdir())) or (
-            gp_dir.exists() and any(gp_dir.iterdir())
-        )
+        candidates = [
+            config.MODELS_DIR / "hf" / folder_name,
+            Path.home() / ".cache" / "huggingface" / "hub" / folder_name,
+            config.CACHE_DIR / "qwen_asr" / folder_name,
+        ]
+        return any(d.exists() and any(d.iterdir()) for d in candidates)
 
-    def align_text_to_audio(
-        self,
-        vocals_path: str | Path,
-        text: str,
-        language: str = "it",
-    ) -> list[WordEvent]:
-        """
-        Usa `Qwen/Qwen3-ForcedAligner-0.6B` per riallineare un testo noto
-        sulla traccia `vocals_path`, restituendo `WordEvent` con timestamp millimetrici.
-        """
-        _ensure_qwen_asr_compat()
-        from qwen_asr import Qwen3ForcedAligner  # type: ignore[import]
-
+    def _load_aligner(self):
         if self._aligner_model is None:
-            dtype = torch.bfloat16 if self.device.startswith("cuda") else torch.float32
+            _ensure_qwen_asr_compat()
+            from qwen_asr import Qwen3ForcedAligner  # type: ignore[import]
+
+            dtype = self._resolve_dtype()
             logger.info(
                 "Caricamento Qwen3-ForcedAligner (%s) su %s (%s)...",
                 self.aligner_model_name,
@@ -129,19 +291,72 @@ class Qwen3ASRAdapter:
                 dtype=dtype,
                 device_map=self.device,
             )
+        return self._aligner_model
 
-        qwen_lang = _ISO_TO_QWEN_LANG.get((language or "it").lower(), "Italian")
-        results = self._aligner_model.align(
-            audio=str(vocals_path),
-            text=text,
-            language=qwen_lang,
-        )
+    def align_text_to_audio(
+        self,
+        vocals_path: str | Path,
+        text: str,
+        language: Optional[str] = None,
+    ) -> list[WordEvent]:
+        """
+        Allinea un testo noto alla traccia `vocals_path` con `Qwen3-ForcedAligner-0.6B`,
+        gestendo automaticamente il chunking per brani > 260s.
+        """
+        aligner = self._load_aligner()
+        iso_lang = detect_language_from_text(text, explicit_lang=language)
+        qwen_lang = _ISO_TO_QWEN_LANG.get(iso_lang, "English")
+
+        chunks = find_silence_chunk_boundaries(vocals_path)
+        if len(chunks) == 1:
+            return self._align_single_window(aligner, str(vocals_path), text, qwen_lang, 0.0)
+
+        # Split proporzionale del testo sulle finestre temporali per audio > 4m20s
+        sig, sr = sf.read(str(vocals_path), dtype="float32", always_2d=True)
+        total_dur = max(1e-3, len(sig) / sr)
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if not lines:
+            lines = text.split()
+        n_units = len(lines)
+
+        all_words: list[WordEvent] = []
+        unit_cursor = 0
+        with tempfile.TemporaryDirectory(prefix="ghepensai_align_") as tmpdir:
+            for c_idx, (t0, t1) in enumerate(chunks):
+                frac = (t1 - t0) / total_dur
+                if c_idx == len(chunks) - 1:
+                    chunk_units = lines[unit_cursor:]
+                else:
+                    take = max(1, int(round(n_units * frac)))
+                    chunk_units = lines[unit_cursor : min(n_units, unit_cursor + take)]
+                    unit_cursor += len(chunk_units)
+                if not chunk_units:
+                    continue
+                chunk_text = "\n".join(chunk_units)
+                i0, i1 = int(t0 * sr), min(len(sig), int(t1 * sr))
+                chunk_wav = Path(tmpdir) / f"chunk_{c_idx}.wav"
+                sf.write(str(chunk_wav), sig[i0:i1], samplerate=sr, subtype="PCM_16")
+                chunk_words = self._align_single_window(
+                    aligner, str(chunk_wav), chunk_text, qwen_lang, t0
+                )
+                all_words.extend(chunk_words)
+        return all_words
+
+    @staticmethod
+    def _align_single_window(
+        aligner,
+        wav_path: str,
+        text: str,
+        qwen_lang: str,
+        time_offset: float,
+    ) -> list[WordEvent]:
+        results = aligner.align(audio=wav_path, text=text, language=qwen_lang)
         words: list[WordEvent] = []
         if results and len(results) > 0:
             for item in results[0]:
                 w_text = str(getattr(item, "text", "")).strip()
-                w_start = float(getattr(item, "start_time", 0.0))
-                w_end = float(getattr(item, "end_time", w_start + 0.08))
+                w_start = float(getattr(item, "start_time", 0.0)) + time_offset
+                w_end = float(getattr(item, "end_time", w_start - time_offset + 0.08)) + time_offset
                 if w_end <= w_start:
                     w_end = w_start + 0.05
                 if w_text:
@@ -158,21 +373,23 @@ class Qwen3ASRAdapter:
     def transcribe(
         self,
         vocals_path: str | Path,
-        language: Optional[str] = "it",
+        language: Optional[str] = None,
     ) -> Transcript:
         """
-        Trascrive `vocals_path` con `Qwen/Qwen3-ASR-1.7B` + `Qwen/Qwen3-ForcedAligner-0.6B`.
+        Trascrive `vocals_path` con `Qwen3-ASR` + `Qwen3-ForcedAligner` in 100% locale.
+        Gestisce auto-detection reale (`language=None`) e chunking automatico > 260s.
         """
         _ensure_qwen_asr_compat()
         from qwen_asr import Qwen3ASRModel  # type: ignore[import]
 
-        dtype = torch.bfloat16 if self.device.startswith("cuda") else torch.float32
+        dtype = self._resolve_dtype()
         if self._asr_model is None:
             logger.info(
-                "Caricamento Qwen3-ASR (%s) + Aligner (%s) su %s...",
+                "Caricamento Qwen3-ASR (%s) + Aligner (%s) su %s (%s)...",
                 self.asr_model_name,
                 self.aligner_model_name,
                 self.device,
+                dtype,
             )
             self._asr_model = Qwen3ASRModel.from_pretrained(
                 self.asr_model_name,
@@ -183,24 +400,85 @@ class Qwen3ASRAdapter:
                 max_new_tokens=2048,
             )
 
-        qwen_lang = _ISO_TO_QWEN_LANG.get((language or "").lower()) if language else None
+        qwen_lang = _ISO_TO_QWEN_LANG.get(language.lower()) if language else None
+        chunks = find_silence_chunk_boundaries(vocals_path)
+
+        all_words: list[WordEvent] = []
+        raw_parts: list[str] = []
+        reported_lang: Optional[str] = None
+
+        if len(chunks) == 1:
+            part_words, part_text, rep_lang = self._transcribe_window(
+                str(vocals_path), qwen_lang, 0.0
+            )
+            all_words.extend(part_words)
+            if part_text:
+                raw_parts.append(part_text)
+            reported_lang = rep_lang
+        else:
+            sig, sr = sf.read(str(vocals_path), dtype="float32", always_2d=True)
+            with tempfile.TemporaryDirectory(prefix="ghepensai_asr_") as tmpdir:
+                for c_idx, (t0, t1) in enumerate(chunks):
+                    i0, i1 = int(t0 * sr), min(len(sig), int(t1 * sr))
+                    chunk_wav = Path(tmpdir) / f"asr_{c_idx}.wav"
+                    sf.write(str(chunk_wav), sig[i0:i1], samplerate=sr, subtype="PCM_16")
+                    part_words, part_text, rep_lang = self._transcribe_window(
+                        str(chunk_wav), qwen_lang, t0
+                    )
+                    all_words.extend(part_words)
+                    if part_text:
+                        raw_parts.append(part_text)
+                    if not reported_lang and rep_lang:
+                        reported_lang = rep_lang
+
+        # Post-processing anti-allucinazione: vocal RMS gate + n-gram loop filter
+        all_words = filter_silent_vocal_words(all_words, vocals_path)
+        all_words, n_removed = WhisperTranscriber._filter_hallucination_loops(all_words)
+        if n_removed > 0:
+            logger.info("Qwen3-ASR: rimosse %d parole duplicate da loop.", n_removed)
+            raw_text = " ".join(w.text for w in all_words)
+        else:
+            raw_text = "\n".join(raw_parts).strip() or " ".join(w.text for w in all_words)
+
+        detected_lang = detect_language_from_text(
+            raw_text,
+            explicit_lang=language or reported_lang,
+        )
+
+        return Transcript(
+            language=detected_lang,
+            language_probability=1.0,
+            words=all_words,
+            raw_text=raw_text,
+            lyrics_source="qwen3_asr",
+        )
+
+    def _transcribe_window(
+        self,
+        wav_path: str,
+        qwen_lang: Optional[str],
+        time_offset: float,
+    ) -> tuple[list[WordEvent], str, Optional[str]]:
+        assert self._asr_model is not None
         results = self._asr_model.transcribe(
-            audio=str(vocals_path),
+            audio=wav_path,
             language=qwen_lang,
             return_time_stamps=True,
         )
         words: list[WordEvent] = []
         raw_text = ""
-        detected_lang = language or "it"
-
+        rep_lang: Optional[str] = None
         if results and len(results) > 0:
             res = results[0]
             raw_text = str(getattr(res, "text", "")).strip()
+            raw_lang = getattr(res, "language", None)
+            if isinstance(raw_lang, str) and raw_lang.strip():
+                rep_lang = raw_lang.strip()
             ts_list = getattr(res, "time_stamps", None) or []
             for item in ts_list:
                 w_text = str(getattr(item, "text", "")).strip()
-                w_start = float(getattr(item, "start_time", 0.0))
-                w_end = float(getattr(item, "end_time", w_start + 0.08))
+                w_start = float(getattr(item, "start_time", 0.0)) + time_offset
+                w_end = float(getattr(item, "end_time", w_start - time_offset + 0.08)) + time_offset
                 if w_end <= w_start:
                     w_end = w_start + 0.05
                 if w_text:
@@ -212,14 +490,7 @@ class Qwen3ASRAdapter:
                             probability=0.98,
                         )
                     )
-
-        return Transcript(
-            language=detected_lang,
-            language_probability=1.0,
-            words=words,
-            raw_text=raw_text,
-            lyrics_source="qwen3_asr",
-        )
+        return words, raw_text, rep_lang
 
     def clear_model(self) -> None:
         if self._asr_model is not None:
@@ -238,10 +509,7 @@ def realign_transcript_with_custom_lyrics(
 ) -> Transcript:
     """
     Ri-allinea istantaneamente (<0.1s) un testo fornito/modificato dall'utente
-    (in formato `.lrc` con timestamp `[mm:ss.xx]` oppure testo semplice riga per riga)
-    usando i `WordEvent` acustici già estratti in `base_transcript`.
-
-    Usato dal pulsante GUI **"Modifica / Incolla Testo e Ri-Allinea (1s)"** e dalla pipeline ibrida.
+    (formato `.lrc` o testo libero) usando i `WordEvent` acustici già estratti.
     """
     if isinstance(custom_lyrics, Transcript) and isinstance(base_transcript, str):
         custom_lyrics, base_transcript = base_transcript, custom_lyrics
@@ -250,7 +518,6 @@ def realign_transcript_with_custom_lyrics(
     if not cleaned:
         return base_transcript
 
-    # Controlla se il testo incollato contiene timestamp LRC [mm:ss.xx]
     lrc_lines = parse_lrc_content(cleaned, total_duration=duration_seconds)
     if lrc_lines:
         aligned_words = align_synced_lrc_with_asr_words(
@@ -278,23 +545,25 @@ def transcribe_hybrid(
     vocals_path: str | Path,
     source_audio_path: Optional[str | Path] = None,
     duration_seconds: Optional[float] = None,
-    language: Optional[str] = "it",
+    language: Optional[str] = None,
     initial_prompt: Optional[str] = None,
     vad_filter: bool = True,
     custom_lyrics: Optional[str] = None,
     enable_lrclib: bool = config.LYRICS_LOOKUP_ENABLED,
     engine: str = config.TRANSCRIBER_ENGINE,
+    tier: Optional[str | PerformanceTier] = None,
     *,
     audio_source_path: Optional[str | Path] = None,
     use_lrclib: Optional[bool] = None,
 ) -> Transcript:
     """
-    Pipeline Ibrida di Trascrizione e Allineamento v2.0:
-      1. Cerca testo ufficiale (manuale, `.lrc`/`.txt` locale, o **LRCLIB** online).
-      2. Esegue il rilevamento dei timestamp vocali acustici (tramite `Qwen3-ASR` /
-         `Qwen3-ForcedAligner` o `faster-whisper` anti-allucinazione).
-      3. Se il testo ufficiale è disponibile, fonde il testo ufficiale (100% esatto,
-         zero errori, zero allucinazioni sugli strumentali) con i timestamp acustici!
+    Pipeline v3.0 100% Locale di default:
+      1. Controlla eventuale testo manuale (`custom_lyrics`) o file locale `.lrc`/`.txt`
+         (LRCLIB online è DISATTIVATO di default: parte solo se `enable_lrclib=True`).
+      2. Esegue `Qwen3-ASR` (1.7B Studio / 0.6B Portable) + `Qwen3-ForcedAligner-0.6B`
+         con auto-detection reale (`language=None` non forza mai `"it"`!).
+      3. Fallback automatico a `faster-whisper` (anch'esso con `language=language` reale)
+         se `qwen_asr` solleva un'eccezione o `engine == "whisper"`.
     """
     if source_audio_path is None and audio_source_path is not None:
         source_audio_path = audio_source_path
@@ -319,46 +588,45 @@ def transcribe_hybrid(
             enable_online=enable_lrclib,
         )
 
-    # Scegliamo il motore acustico per i timestamp a livello di parola
     asr_transcript: Optional[Transcript] = None
-    use_qwen = engine == "qwen3" or (
-        engine == "hybrid" and Qwen3ASRAdapter.is_model_cached_locally(config.QWEN_ASR_MODEL)
-    )
+    use_qwen = engine in ("qwen3", "hybrid")
 
     if use_qwen:
-        qwen_adapter = Qwen3ASRAdapter()
+        qwen_adapter = Qwen3ASRAdapter(tier=tier)
         try:
-            if fetched and not fetched.is_empty and Qwen3ASRAdapter.is_model_cached_locally(config.QWEN_ALIGNER_MODEL):
-                aligned_words = qwen_adapter.align_text_to_audio(
-                    vocals_path=vocals_path,
-                    text=fetched.plain_lyrics,
-                    language=language or "it",
-                )
-                if aligned_words:
-                    return Transcript(
-                        language=language or "it",
-                        language_probability=1.0,
-                        words=aligned_words,
-                        raw_text=fetched.plain_lyrics,
-                        lyrics_source=fetched.source,
+            if fetched and not fetched.is_empty:
+                iso_lang = detect_language_from_text(fetched.plain_lyrics, explicit_lang=language)
+                if iso_lang in _FORCED_ALIGNER_LANGS:
+                    aligned_words = qwen_adapter.align_text_to_audio(
+                        vocals_path=vocals_path,
+                        text=fetched.plain_lyrics,
+                        language=iso_lang,
                     )
+                    if aligned_words:
+                        return Transcript(
+                            language=iso_lang,
+                            language_probability=1.0,
+                            words=aligned_words,
+                            raw_text=fetched.plain_lyrics,
+                            lyrics_source=fetched.source,
+                        )
             asr_transcript = qwen_adapter.transcribe(vocals_path, language=language)
         except Exception as exc:
-            logger.warning("Qwen3-ASR non disponibile o fallito (%s), fallback a faster-whisper.", exc)
+            logger.warning(
+                "Qwen3-ASR non disponibile o fallito (%s), fallback a faster-whisper.", exc
+            )
         finally:
             qwen_adapter.clear_model()
 
     if asr_transcript is None:
-        # Usa faster-whisper con protezione anti-allucinazione v2.0
+        # Fallback Whisper — PASSA `language` REALE (None = auto-detection, MAI `language or "it"`!)
         asr_transcript = transcribe_vocals(
             vocals_path=vocals_path,
             initial_prompt=initial_prompt,
-            language=language or "it",
+            language=language,
             vad_filter=vad_filter,
         )
 
-    # Se abbiamo trovato il testo ufficiale (LRCLIB / LRC locale / manuale),
-    # allineiamo le parole ufficiali ai timestamp acustici rilevati!
     if fetched is not None and not fetched.is_empty:
         if fetched.is_synced:
             aligned_words = align_synced_lrc_with_asr_words(
@@ -375,11 +643,6 @@ def transcribe_hybrid(
             )
             raw_text = fetched.plain_lyrics
 
-        logger.info(
-            "✓ Allineamento ibrido completato (%s): %d parole ufficiali ancorate.",
-            fetched.source,
-            len(aligned_words),
-        )
         return Transcript(
             language=asr_transcript.language,
             language_probability=1.0,

@@ -171,9 +171,10 @@ class TestTranscriptConfig:
         cfg = TranscriptConfig()
         assert cfg.model_name == "large-v3-turbo"
 
-    def test_default_language_is_italian(self):
+    def test_default_language_is_auto_detection(self):
+        """In v3.0 la lingua di default è None (auto-detection reale multilingua)."""
         cfg = TranscriptConfig()
-        assert cfg.language == "it"
+        assert cfg.language is None
 
     def test_default_vad_is_enabled(self):
         cfg = TranscriptConfig()
@@ -184,13 +185,16 @@ class TestTranscriptConfig:
         cfg = TranscriptConfig()
         assert cfg.beam_size > 0
 
-    def test_initial_prompt_contains_milanese_words(self):
-        """Il prompt di default deve contenere termini dialettali milanesi."""
-        cfg = TranscriptConfig()
+    def test_initial_prompt_contains_milanese_words_only_for_italian(self):
+        """Il prompt milanese viene applicato SOLO quando language='it', mai in auto-detect."""
+        cfg_auto = TranscriptConfig()
+        assert cfg_auto.initial_prompt is None
+
+        cfg_it = TranscriptConfig(language="it")
         milanese_terms = ["minga", "l'è", "gh'è", "vardà"]
         for term in milanese_terms:
-            assert term in cfg.initial_prompt, (
-                f"Termine milanese '{term}' non trovato nel prompt di default"
+            assert term in cfg_it.initial_prompt, (
+                f"Termine milanese '{term}' non trovato nel prompt italiano"
             )
 
     def test_custom_initial_prompt_overrides_default(self):

@@ -182,8 +182,9 @@ class BPMAnalyzer:
             from ghepensai.hardware import HardwareBackendManager
 
             device = config.BEAT_THIS_DEVICE
-            logger.info("Avvio Beat This! (CPJKU) su device=%s...", device)
-            f2b = File2Beats(checkpoint_path="final0", device=device, dbn=False)
+            use_fp16 = str(device).startswith("cuda")
+            logger.info("Avvio Beat This! (CPJKU) su device=%s (fp16=%s)...", device, use_fp16)
+            f2b = File2Beats(checkpoint_path="final0", device=device, float16=use_fp16, dbn=False)
             beats, downbeats = f2b(audio_path)
             del f2b
             HardwareBackendManager.clear_memory()

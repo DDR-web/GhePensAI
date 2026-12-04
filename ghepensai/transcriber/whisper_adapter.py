@@ -171,7 +171,7 @@ class TranscriptConfig:
     num_workers:  int   = 2
 
     # ── Trascrizione ──────────────────────────────────────────────────────
-    language:     str   = config.WHISPER_LANGUAGE       # "it"
+    language:     Optional[str] = config.WHISPER_LANGUAGE       # None = auto-detection multilingua
     initial_prompt: Optional[str] = None
     beam_size:    int   = 5
     temperature:  float = 0.0
@@ -631,20 +631,20 @@ class WhisperTranscriber:
 def transcribe_vocals(
     vocals_path: str | Path,
     initial_prompt: Optional[str] = None,
-    language: Optional[str] = "it",
+    language: Optional[str] = None,
     vad_filter: bool = True,
     min_word_probability: float = 0.10,
     condition_on_previous_text: bool = False,
 ) -> Transcript:
     """
-    Entry point semplificato per la trascrizione vocale (v2.0).
+    Entry point semplificato per la trascrizione vocale (v3.0).
 
-    Nota v2.0: `condition_on_previous_text=False` di default previene i loop
-    autoregressivi infiniti (es. 50 ripetizioni dell'ultimo verso durante un
-    assolo di chitarra).
+    Nota v3.0: `language=None` abilita l'auto-rilevamento reale multilingua senza
+    forzare l'italiano o il prompt milanese su brani in altre lingue.
+    `condition_on_previous_text=False` di default previene i loop autoregressivi.
     """
     cfg = TranscriptConfig(
-        language=language,  # type: ignore[arg-type]
+        language=language,
         vad_filter=vad_filter,
         min_word_probability=min_word_probability,
         condition_on_previous_text=condition_on_previous_text,
