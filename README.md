@@ -4,7 +4,7 @@
 
 # GhePensAI Studio
 
-**Suite AI 100% locale e open-source per trasformare qualsiasi audio in un canzoniere interattivo con accordi sincronizzati sulla sillaba esatta.**
+**Suite AI 100% locale e open-source per musicisti e band: ripulisci e mixa tracce da sala prove senza DAW e genera canzonieri interattivi con accordi sincronizzati sulla sillaba esatta.**
 
 Un'applicazione studio costruita con **Python**, **FastAPI** e **React + TypeScript** per **Linux**, **Windows** e **macOS** — zero cloud, zero API key, piena accelerazione **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS** e **CPU**.
 
@@ -33,27 +33,26 @@ Un'applicazione studio costruita con **Python**, **FastAPI** e **React + TypeScr
 
 ## Roadmap & Stato del Progetto
 
-La versione **1.0** verrà rilasciata quando tutte e tre le aree principali della suite saranno attive e funzionanti:
+La versione **1.0** verrà rilasciata quando tutte e tre le aree principali della suite saranno attive e funzionanti. Nell'interfaccia il flusso è ordinato in base al lavoro reale del musicista: **prima sistemi l'audio da sala prove, poi generi il canzoniere (e in futuro spartiti/tab)**.
 
-| Fase | Modulo | Stato | Versione |
+| Ordine UI | Modulo | Stato | Versione |
 | :---: | :--- | :---: | :---: |
-| **Fase 1** | **Canzoniere AI** (*Testo + Accordi sulla sillaba esatta + Export PDF/MD/ChordPro*) | **Attiva (Beta)** | `v0.3.0-beta` |
-| **Fase 2** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, De-Reverb AI, macro-manopole zero-DAW, export -14 LUFS*) | In arrivo | `v0.6.0-beta` |
-| **Fase 3** | **Spartiti & Tablature Nota-per-Nota** (*Chitarra, Basso, Piano, Batteria, Voce con player AlphaTab & `.gp5`/MusicXML*) | Pianificata | `v1.0.0` |
+| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, AI De-Reverb, 3 macro-manopole Pedalboard zero-DAW, export -14 LUFS & invio al Canzoniere*) | **Attiva (Beta)** | `v0.6.0-beta` |
+| **Step 2** | **Canzoniere AI** (*Testo multilingua + Accordi neurali sulla sillaba esatta + Export PDF/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.0-beta` |
+| **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Chitarra, Basso, Piano, Batteria, Voce con player AlphaTab & `.gp5`/MusicXML*) | Pianificata | `v1.0.0` |
 
 ---
 
-## Funzionalità (`v0.3.0-beta` — Fase 1)
+## Funzionalità Attive (`v0.6.0-beta`)
 
 | Categoria | Capacità |
 | --- | --- |
-| **Separazione Vocale SOTA** | Separazione 2-stem in singolo passaggio con **Mel-Band RoFormer** (Tier *Studio*) o **Kim_Vocal_2.onnx** (Tier *Portable*), con fallback automatico su `HTDemucs`. |
-| **Riconoscimento Accordi Neurale** | Transformer bi-direzionale **BTC** (170 accordi) con decodifica Viterbi Beat-Synchronized, candidati **Top-3** neurali, bassi slash (`C/E`) e beat/downbeat tracking via **Beat This!**. |
-| **ASR Cantato Multilingua** | **Qwen3-ASR-1.7B** (*Studio*) / **0.6B** (*Portable*) + **Qwen3-ForcedAligner-0.6B** con auto-rilevamento reale della lingua, chunking sui silenzi (ideale per registrazioni da sala prove) e vocal RMS gate adattivo. |
-| **Analisi Strutturale** | Riconoscimento automatico di **Intro**, **Strofa**, **Ritornello**, **Ponte**, **Assolo**, **Strumentale** e **Outro**, anche su transizioni continue senza pause lunghe. |
-| **Canzoniere Interattivo** | Layout monospazio in stile *Accordi e Spartiti* con popover accordi (**Top-3 IA**, modifica manuale e spostamento sillabico `◀` / `▶`), tema **Scuro (Palco)** / **Chiaro (Stampa)** e diagrammi SVG per **Chitarra** e **Pianoforte**. |
-| **Strumenti Live & Player** | Switch istantaneo `C D E` ⇄ `Do Re Mi`, accordi **Completi** ⇄ **Semplificati**, traspositore `-12 … +12` semitoni, **Capotasto Intelligente**, **Autoscroll** e player sincronizzato con toggle `Mix` / `Voce AI` / `Base AI`. |
-| **Export & Scalette PDF** | Esportazione in **PDF**, **Markdown (`.md`)** e **ChordPro (`.cho`)** (con trasposizione e notazione correnti) + **Compilatore Scaletta PDF** multi-brano per concerti. |
+| **Step 1 · Separatore 6-Stem & Mini-Mixer** | Isola **Voce**, **Chitarra**, **Basso**, **Batteria**, **Tastiere** e **Altro** con **BS-RoFormer SW** (GPU Studio) o `htdemucs_6s`, con console a 6 fader verticali, Pan stereo `L · C · R`, **Mute/Solo**, VU-meter e monitoraggio **WebAudio real-time** a latenza zero con switch **A/B Originale vs Mix**. |
+| **Step 1 · 3 Macro-Manopole & De-Reverb AI** | Nessuna DAW da imparare: regola **Corpo / Calore**, **Spinta / Presenza** e **Spazio / Ambiente** (motore C++ **Spotify Pedalboard**), applica 6 preset da sala prove, asciuga il rimbombo con **Mel-Band RoFormer De-Reverb** + Noise Gate automatico e invia il mix pulito al Canzoniere AI in un click. |
+| **Step 1 · Export Studio (-14 LUFS)** | Normalizzazione anti-clipping automatica `-14 LUFS` (`pyloudnorm` + true-peak limiter) per esportare **Mix Completo**, **Minus-One** (base senza lo strumento scelto) o **Stems ZIP** in **MP3**, **WAV** e **FLAC**. |
+| **Step 2 · Separazione Vocale & Accordi BTC** | Separazione 2-stem **Mel-Band RoFormer** (*Studio*) / **Kim_Vocal_2.onnx** (*Portable*), beat/downbeat via **Beat This!** e Transformer neurale **BTC** (170 accordi con candidati **Top-3** e bassi slash `C/E`). |
+| **Step 2 · ASR Cantato Multilingua** | **Qwen3-ASR-1.7B** (*Studio*) / **0.6B** (*Portable*) + **Qwen3-ForcedAligner-0.6B** con auto-rilevamento reale della lingua, chunking sui silenzi, vocal RMS gate adattivo e filtri anti-allucinazione. |
+| **Step 2 · Canzoniere Interattivo & Export** | Layout stile *Accordi e Spartiti* senza accordi duplicati sui cambi sezione, popover **Top-3 IA** e spostamento sillabico `◀` / `▶`, switch `C D E` ⇄ `Do Re Mi`, **Traspositore**, **Capotasto Intelligente**, diagrammi SVG Chitarra/Piano, player sincronizzato (`Mix / Voce / Base`), export **PDF / MD / ChordPro** e **Setlist PDF**. |
 | **Hardware Auto-Tier** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** e seleziona il tier ottimale (`STUDIO` ≥ 12 GB VRAM vs `PORTABLE`). |
 
 ---
@@ -94,8 +93,6 @@ Installa prima la build di PyTorch corretta dal sito [pytorch.org](https://pytor
 pip install -e .
 ```
 
-*(Su Windows è disponibile anche lo script `install.ps1`.)*
-
 ### 3. Avvia GhePensAI Studio
 
 **Linux / macOS:**
@@ -126,18 +123,19 @@ ghepensai process song.mp3 # Genera il canzoniere direttamente da terminale
 
 ```text
 GhePensAI/
-├── assets/                  # Logo, screenshot e demo
+├── assets/                  # Logo (SVG/PNG), screenshot e demo
 ├── ghepensai/
 │   ├── hardware.py          # Rilevamento GPU multi-backend & Auto-Tier (STUDIO / PORTABLE)
 │   ├── model_manager.py     # Registro & cache locale modelli AI
-│   ├── separator/           # Mel-Band RoFormer / Kim_Vocal_2 / HTDemucs
+│   ├── separator/           # Mel-Band RoFormer, BS-RoFormer 6-Stem, AI De-Reverb, HTDemucs
+│   ├── mixer/               # Motore Sala Prove Mini-Mixer (Spotify Pedalboard + -14 LUFS)
 │   ├── chord_detector/      # Neural BTC Transformer (170 accordi), Beat This!, teoria musicale
 │   ├── transcriber/         # Qwen3-ASR + Qwen3-ForcedAligner (+ fallback faster-whisper)
 │   ├── aggregator/          # Allineamento sillaba-accordo, struttura brano, PDF/MD/ChordPro
 │   ├── server/              # Backend FastAPI locale, coda job sequenziale, HTTP 206 streaming
 │   └── cli.py               # CLI Typer (studio, process, check, models, setlist)
 ├── frontend/                # Interfaccia React 19 + TypeScript + Tailwind v4 (dist pre-compilato)
-├── tests/                   # Suite di test pytest (318 test)
+├── tests/                   # Suite di test pytest (326 test)
 ├── run_studio.sh            # Launcher Linux / macOS
 └── run_studio.ps1           # Launcher Windows
 ```
