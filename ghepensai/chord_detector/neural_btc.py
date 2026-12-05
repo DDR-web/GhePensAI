@@ -57,7 +57,7 @@ _BTC_MODEL_CFG = dict(
     num_chords=170,
 )
 _BTC_FEATURE_CFG = dict(
-    song_hz=22050,
+    sr_target=22050,
     inst_len=10.0,
     n_bins=144,
     bins_per_octave=24,
@@ -352,6 +352,9 @@ class NeuralBTCChordRecognizer:
                     )
                 start_idx = i
 
+        # Pulizia micro-accordi di passaggio (< 0.55s con bassa confidenza < 0.58)
+        events = self._smooth_transient_chords(events)
+
         # Merge di eventi contigui identici (es. dopo semplificazione vocab_mode)
         events = self._merge_adjacent(events)
 
@@ -486,6 +489,52 @@ class NeuralBTCChordRecognizer:
             if interval in {3, 4, 10}:
                 return f"{base_label}/{NOTE_NAMES[dom_pc]}"
         return base_label
+
+    @staticmethod
+    def _smooth_transient_chords(
+        events: list[ChordEvent],
+        max_transient_dur: float = 0.55,
+        min_keep_conf: float = 0.58,
+    ) -> list[ChordEvent]:
+        """
+        Assorbe micro-accordi di passaggio spuri (< 0.55s e bassa confidenza < 0.58)
+        nel vicino più forte (es. un breve `D` da 0.5s in mezzo a un `Dm` tenuto),
+        preservando tutti i veri cambi di accordo veloci ad alta confidenza.
+        """
+        if len(events) < 3:
+            return events
+
+        cleaned: list[ChordEvent] = list(events)
+        idx = 0
+        while idx < len(cleaned):
+            ev = cleaned[idx]
+            dur = ev.end_time - ev.start_time
+            if dur < max_transient_dur and ev.confidence < min_keep_conf and len(cleaned) >= 2:
+                prev_ev = cleaned[idx - 1] if idx > 0 else None
+                next_ev = cleaned[idx + 1] if idx + 1 < len(cleaned) else None
+
+                # Preferisci il vicino con la stessa etichetta dell'altro lato o confidenza maggiore
+                if prev_ev is not None and next_ev is not None:
+                    if prev_ev.chord_label == next_ev.chord_label or prev_ev.confidence >= next_ev.confidence:
+                        cleaned[idx - 1] = ChordEvent(
+                            start_time=prev_ev.start_time,
+                            end_time=ev.end_time,
+                            chord_label=prev_ev.chord_label,
+                            confidence=prev_ev.confidence,
+                            candidates=prev_ev.candidates,
+                        )
+                    else:
+                        cleaned[idx + 1] = ChordEvent(
+                            start_time=ev.start_time,
+                            end_time=next_ev.end_time,
+                            chord_label=next_ev.chord_label,
+                            confidence=next_ev.confidence,
+                            candidates=next_ev.candidates,
+                        )
+                    cleaned.pop(idx)
+                    continue
+            idx += 1
+        return cleaned
 
     @staticmethod
     def _merge_adjacent(events: list[ChordEvent]) -> list[ChordEvent]:

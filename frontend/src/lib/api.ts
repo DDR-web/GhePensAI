@@ -1,4 +1,5 @@
 import type {
+  AsrEngine,
   JobStatus,
   MixerAudioFormat,
   MixerPreset,
@@ -66,6 +67,7 @@ export const api = {
     snapToleranceMs: number;
     customLyrics?: string;
     useLrclib: boolean;
+    asrEngine?: AsrEngine;
   }): Promise<{ job_id: string; project_id: string }> {
     const fd = new FormData();
     fd.append('file', params.file);
@@ -76,6 +78,7 @@ export const api = {
     fd.append('snap_tolerance_ms', String(params.snapToleranceMs));
     if (params.customLyrics?.trim()) fd.append('custom_lyrics', params.customLyrics.trim());
     fd.append('use_lrclib', String(params.useLrclib));
+    if (params.asrEngine) fd.append('asr_engine', params.asrEngine);
 
     return apiJson('/api/projects/analyze', { method: 'POST', body: fd });
   },
@@ -245,9 +248,10 @@ export const api = {
   async exportMixerAudio(
     sessionId: string,
     payload: {
-      mode: 'mix' | 'minus_one' | 'stems_zip';
+      mode: 'mix' | 'minus_one' | 'stems_zip' | 'single_stem';
       audio_format: MixerAudioFormat;
       exclude_stem?: string;
+      target_stem?: string;
       apply_dsp?: boolean;
       mixer_state?: MixerState;
     }

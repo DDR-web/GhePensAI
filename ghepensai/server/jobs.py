@@ -137,6 +137,7 @@ class PipelineJobManager:
         snap_tolerance_ms: int = config.SNAP_TOLERANCE_MS,
         custom_lyrics: Optional[str] = None,
         use_lrclib: bool = False,
+        asr_engine: Optional[str] = None,
         project_id: Optional[str] = None,
     ) -> str:
         job_id = uuid.uuid4().hex[:12]
@@ -164,6 +165,7 @@ class PipelineJobManager:
             snap_tolerance_ms=snap_tolerance_ms,
             custom_lyrics=custom_lyrics,
             use_lrclib=use_lrclib,
+            asr_engine=asr_engine,
         )
         return job_id
 
@@ -225,6 +227,7 @@ class PipelineJobManager:
         snap_tolerance_ms: int,
         custom_lyrics: Optional[str],
         use_lrclib: bool,
+        asr_engine: Optional[str] = None,
     ) -> None:
         t_start = time.perf_counter()
         resolved_tier = HardwareBackendManager.resolve_tier(tier)
@@ -276,6 +279,7 @@ class PipelineJobManager:
             t0 = time.perf_counter()
             frame_embeddings = None
             frame_times = None
+            chord_engine = "Neural BTC (170+)"
             btc_rec = NeuralBTCChordRecognizer()
             try:
                 btc_out = btc_rec.recognize_audio(
@@ -290,6 +294,7 @@ class PipelineJobManager:
                 frame_embeddings = btc_out.frame_embeddings
                 frame_times = btc_out.frame_times
             except Exception as btc_exc:
+                chord_engine = "CQT Fallback"
                 logger.warning(
                     "Neural BTC non disponibile (%s), fallback al riconoscitore CQT locale.",
                     btc_exc,
@@ -313,14 +318,15 @@ class PipelineJobManager:
                 job_id,
                 phase="lyrics",
                 progress=0.62,
-                message="Fase 4/5 — Trascrizione Cantato & Allineamento Sillabico (Qwen3-ASR)...",
-                log_line=f"✓ Accordi BTC: {len(chord_timeline.events)} eventi, tonalità {chord_timeline.estimated_key or '?'} ({time.perf_counter() - t0:.1f}s)",
+                message="Fase 4/5 — Trascrizione Cantato & Allineamento Sillabico...",
+                log_line=f"✓ Accordi {chord_engine}: {len(chord_timeline.events)} eventi, tonalità {chord_timeline.estimated_key or '?'} ({time.perf_counter() - t0:.1f}s)",
             )
 
             # ── FASE 4: Local Multilingual Singing ASR & Forced Alignment ─
             from ghepensai.transcriber.qwen_asr_adapter import transcribe_hybrid
 
             t0 = time.perf_counter()
+            resolved_asr = (asr_engine or config.TRANSCRIBER_ENGINE).strip().lower()
             transcript = transcribe_hybrid(
                 vocals_path=separated.vocals_path,
                 source_audio_path=audio_path,
@@ -328,6 +334,7 @@ class PipelineJobManager:
                 language=language,
                 enable_lrclib=use_lrclib,
                 custom_lyrics=custom_lyrics,
+                engine=resolved_asr,
                 tier=resolved_tier,
             )
             HardwareBackendManager.clear_memory()
@@ -502,6 +509,7 @@ class PipelineJobManager:
             )
 
             dereverbed_map: dict[str, str] = {}
+            dereverb_stats: dict[str, float] = {}
             if auto_dereverb:
                 derev_dir = self.mixer_store.renders_dir / session_id / "dereverb"
                 target_stems = [k for k in ("vocals", "guitar", "drums") if k in stems_map]
@@ -515,9 +523,11 @@ class PipelineJobManager:
                         stems_map[sname], output_dir=derev_dir, tier=resolved_tier
                     )
                     dereverbed_map[sname] = str(dry_path)
+                    pct = SmartAudioSeparator.measure_dereverb_pct(stems_map[sname], dry_path)
+                    dereverb_stats[sname] = pct
                     self._update(
                         job_id,
-                        log_line=f"✓ De-Reverb ({drv_engine}) su {sname}: {dry_path.name}",
+                        log_line=f"✓ De-Reverb ({drv_engine}) su {sname}: {dry_path.name} (-{pct:.1f}% eco)",
                     )
                 HardwareBackendManager.clear_memory()
 
@@ -540,6 +550,7 @@ class PipelineJobManager:
                 separation_engine=sep_engine,
                 stems=stems_map,
                 dereverbed_stems=dereverbed_map,
+                dereverb_stats=dereverb_stats,
                 mixer_state=m_state,
                 linked_project_id=linked_project_id,
             )
@@ -615,6 +626,7 @@ class PipelineJobManager:
                 )
 
                 updated_derev = dict(session.dereverbed_stems)
+                updated_stats = dict(getattr(session, "dereverb_stats", {}) or {})
                 for idx, sname in enumerate(targets):
                     self._update(
                         job_id,
@@ -625,13 +637,16 @@ class PipelineJobManager:
                         session.stems[sname], output_dir=derev_dir, tier=resolved_tier
                     )
                     updated_derev[sname] = str(dry_path)
+                    pct = SmartAudioSeparator.measure_dereverb_pct(session.stems[sname], dry_path)
+                    updated_stats[sname] = pct
                     self._update(
                         job_id,
-                        log_line=f"✓ De-Reverb ({engine}) completato su '{sname}'",
+                        log_line=f"✓ De-Reverb ({engine}) completato su '{sname}' (-{pct:.1f}% eco)",
                     )
 
                 latest = self.mixer_store.get(session_id) or session
                 latest.dereverbed_stems = updated_derev
+                latest.dereverb_stats = updated_stats
                 latest.mixer_state.room_cleanup = True
                 for sname in targets:
                     if sname in latest.mixer_state.channels:

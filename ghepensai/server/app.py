@@ -39,6 +39,7 @@ from ghepensai.hardware import HardwareBackendManager
 from ghepensai.mixer.engine import (
     MIXER_PRESETS,
     build_preset_state,
+    export_single_stem,
     export_stems_zip,
     render_mix,
 )
@@ -86,9 +87,10 @@ class MixerDereverbRequest(BaseModel):
 
 
 class MixerExportRequest(BaseModel):
-    mode: str = "mix"  # "mix" | "minus_one" | "stems_zip"
+    mode: str = "mix"  # "mix" | "minus_one" | "stems_zip" | "single_stem"
     audio_format: str = "mp3"  # "wav" | "mp3" | "flac"
     exclude_stem: Optional[str] = None
+    target_stem: Optional[str] = None
     apply_dsp: bool = True
     mixer_state: Optional[MixerState] = None
 
@@ -101,6 +103,7 @@ class MixerToSongbookRequest(BaseModel):
     snap_tolerance_ms: int = config.SNAP_TOLERANCE_MS
     custom_lyrics: Optional[str] = None
     use_lrclib: bool = False
+    asr_engine: Optional[str] = None
     mixer_state: Optional[MixerState] = None
 
 
@@ -206,6 +209,7 @@ def create_app(
         snap_tolerance_ms: int = Form(config.SNAP_TOLERANCE_MS),
         custom_lyrics: Optional[str] = Form(None),
         use_lrclib: bool = Form(False),
+        asr_engine: Optional[str] = Form(None),
     ) -> dict:
         filename = Path(file.filename or "audio.wav").name
         ext = Path(filename).suffix.lower()
@@ -240,6 +244,7 @@ def create_app(
             snap_tolerance_ms=snap_tolerance_ms,
             custom_lyrics=custom_lyrics,
             use_lrclib=use_lrclib,
+            asr_engine=asr_engine,
             project_id=project_id,
         )
         return {"job_id": job_id, "project_id": project_id}
@@ -719,6 +724,32 @@ def create_app(
                     headers={"Content-Disposition": f'attachment; filename="{safe_name}_stems.zip"'},
                 )
 
+            if req.mode == "single_stem":
+                stem_key = (req.target_stem or "").strip().lower()
+                if not stem_key or stem_key not in sess.stems:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Strumento '{req.target_stem}' non valido o non disponibile nella sessione.",
+                    )
+                out_file = tmp_root / f"{safe_name}_{stem_key}.{fmt}"
+                export_single_stem(
+                    stems=sess.stems,
+                    stem_name=stem_key,
+                    mixer_state=active_state,
+                    output_path=out_file,
+                    dereverbed_stems=sess.dereverbed_stems,
+                    apply_dsp=req.apply_dsp,
+                    audio_format=fmt,
+                    sample_rate=sess.sample_rate,
+                )
+                data = out_file.read_bytes()
+                media_map = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}
+                return Response(
+                    content=data,
+                    media_type=media_map[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{safe_name}_{stem_key}.{fmt}"'},
+                )
+
             exclude = req.exclude_stem if req.mode == "minus_one" else None
             suffix = f"_no_{exclude}" if exclude else "_mix"
             out_file = tmp_root / f"{safe_name}{suffix}.{fmt}"
@@ -785,6 +816,7 @@ def create_app(
             snap_tolerance_ms=r.snap_tolerance_ms,
             custom_lyrics=r.custom_lyrics,
             use_lrclib=r.use_lrclib,
+            asr_engine=r.asr_engine,
             project_id=project_id,
         )
         sess.linked_project_id = project_id

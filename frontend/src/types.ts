@@ -5,6 +5,8 @@ export type StudioTab = 'mixer' | 'songbook' | 'scores';
 export type AudioStemSource = 'original' | 'vocals' | 'instrumental';
 export type MixerStemName = 'vocals' | 'guitar' | 'bass' | 'drums' | 'piano' | 'other';
 export type MixerAudioFormat = 'mp3' | 'wav' | 'flac';
+export type ReverbType = 'room' | 'hall' | 'church';
+export type AsrEngine = 'whisper' | 'qwen3';
 
 export interface SystemInfo {
   app_name: string;
@@ -159,6 +161,8 @@ export interface StemChannelState {
   warmth: number;
   punch: number;
   space: number;
+  reverb_type?: ReverbType;
+  gate_threshold_db?: number;
   dereverb: boolean;
 }
 
@@ -201,6 +205,7 @@ export interface MixerSession {
   separation_engine: string;
   stems: Record<string, string>;
   dereverbed_stems: Record<string, string>;
+  dereverb_stats?: Record<string, number>;
   mixer_state: MixerState;
   linked_project_id?: string | null;
 }

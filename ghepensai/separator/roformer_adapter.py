@@ -202,6 +202,7 @@ class SmartAudioSeparator:
                     use_soundfile=True,
                     use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
                     use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
+                    mdxc_params=self._build_mdxc_params(hw),
                 )
                 try:
                     sep.load_model(model_filename=config.ROFORMER_DEREVERB)
@@ -257,6 +258,44 @@ class SmartAudioSeparator:
         sf.write(str(out_wav), cleaned.T, samplerate=sr, subtype="PCM_16")
         return out_wav, "pedalboard_dereverb"
 
+    @staticmethod
+    def _build_mdxc_params(hw) -> dict:
+        """
+        Configura `mdxc_params` quality-first:
+          - `overlap=4` (massima qualità di separazione/de-reverb)
+          - `batch_size=4` su GPU >= 10 GB VRAM per parallelizzare 4 finestre senza perdita qualità.
+        """
+        batch_sz = (
+            4
+            if hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA) and hw.vram_gb >= 10.0
+            else 1
+        )
+        return {
+            "segment_size": 256,
+            "override_model_segment_size": False,
+            "batch_size": batch_sz,
+            "overlap": 4,
+            "pitch_shift": 0,
+        }
+
+    @staticmethod
+    def measure_dereverb_pct(raw_path: str | Path, dry_path: str | Path) -> float:
+        """Calcola la percentuale di energia riverbero/eco effettivamente rimossa [0..100%]."""
+        try:
+            raw, _ = sf.read(str(raw_path), dtype="float32", always_2d=True)
+            dry, _ = sf.read(str(dry_path), dtype="float32", always_2d=True)
+            n = min(len(raw), len(dry))
+            if n == 0:
+                return 0.0
+            raw_rms = float(np.sqrt(np.mean(raw[:n] ** 2)))
+            if raw_rms < 1e-6:
+                return 0.0
+            diff_rms = float(np.sqrt(np.mean((raw[:n] - dry[:n]) ** 2)))
+            pct = (diff_rms / raw_rms) * 100.0
+            return round(float(np.clip(pct, 0.0, 100.0)), 1)
+        except Exception:
+            return 0.0
+
     # ── Esecuzione `audio-separator` ──────────────────────────────────────
 
     def _run_audio_separator_2stem(
@@ -280,6 +319,7 @@ class SmartAudioSeparator:
             use_soundfile=True,
             use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
             use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
+            mdxc_params=self._build_mdxc_params(hw),
         )
         try:
             sep.load_model(model_filename=model_filename)
@@ -334,6 +374,7 @@ class SmartAudioSeparator:
             use_soundfile=True,
             use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
             use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
+            mdxc_params=self._build_mdxc_params(hw),
         )
         try:
             sep.load_model(model_filename=model_filename)

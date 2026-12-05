@@ -35,6 +35,7 @@ import type {
   MixerState,
   PerformanceTier,
   ProjectSummary,
+  ReverbType,
   StemChannelState,
   SystemInfo,
 } from '../types';
@@ -70,6 +71,8 @@ function defaultChannel(stemName: string): StemChannelState {
     warmth: 0,
     punch: 0,
     space: 0,
+    reverb_type: 'room',
+    gate_threshold_db: -70,
     dereverb: false,
   };
 }
@@ -380,10 +383,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     const mergedChannels: Record<string, StemChannelState> = {};
     for (const ch of CHANNELS) {
       const pCh = preset.state.channels[ch.key] || defaultChannel(ch.key);
+      const curCh = mixerState.channels[ch.key];
       const hasDry = Boolean(activeSession?.dereverbed_stems?.[ch.key]);
+      // Preserva lo stato AI De-Reverb già attivo sull'audio dell'utente al cambio preset
+      const keepDry = hasDry ? (curCh ? curCh.dereverb || pCh.dereverb : pCh.dereverb) : false;
       mergedChannels[ch.key] = {
+        ...defaultChannel(ch.key),
         ...pCh,
-        dereverb: hasDry ? pCh.dereverb : false,
+        dereverb: keepDry,
       };
     }
     const next: MixerState = {
@@ -497,14 +504,19 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     }
   };
 
-  const handleExport = async (mode: 'mix' | 'minus_one' | 'stems_zip') => {
+  const handleExport = async (
+    mode: 'mix' | 'minus_one' | 'stems_zip' | 'single_stem',
+    targetStem?: string
+  ) => {
     if (!activeSession) return;
-    setExportingMode(mode);
+    const lockKey = mode === 'single_stem' ? `single_${targetStem}` : mode;
+    setExportingMode(lockKey);
     try {
       const blob = await api.exportMixerAudio(activeSession.session_id, {
         mode,
         audio_format: exportFormat,
         exclude_stem: mode === 'minus_one' ? minusOneStem : undefined,
+        target_stem: mode === 'single_stem' ? targetStem : undefined,
         apply_dsp: true,
         mixer_state: mixerState,
       });
@@ -514,6 +526,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
           ? `${safeTitle}_stems.zip`
           : mode === 'minus_one'
           ? `${safeTitle}_senza_${minusOneStem}.${exportFormat}`
+          : mode === 'single_stem' && targetStem
+          ? `${safeTitle}_${targetStem}.${exportFormat}`
           : `${safeTitle}_mix.${exportFormat}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -583,6 +597,33 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   const hasAnyDereverb = Boolean(
     activeSession && Object.keys(activeSession.dereverbed_stems || {}).length > 0
   );
+  const allDereverbOn = useMemo(() => {
+    if (!activeSession) return false;
+    const keys = Object.keys(activeSession.dereverbed_stems || {});
+    if (keys.length === 0) return false;
+    return keys.every((k) => Boolean(mixerState.channels[k]?.dereverb));
+  }, [activeSession, mixerState.channels]);
+
+  const avgDereverbPct = useMemo(() => {
+    const stats = activeSession?.dereverb_stats || {};
+    const vals = Object.values(stats).filter((v) => Number.isFinite(v));
+    if (vals.length === 0) return null;
+    return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
+  }, [activeSession?.dereverb_stats]);
+
+  const handleToggleAllDereverb = (enabled: boolean) => {
+    if (!activeSession) return;
+    const dryKeys = Object.keys(activeSession.dereverbed_stems || {});
+    if (dryKeys.length === 0) return;
+    updateMixerState((prev) => {
+      const nextCh = { ...prev.channels };
+      for (const k of dryKeys) {
+        const cur = nextCh[k] || defaultChannel(k);
+        nextCh[k] = { ...cur, dereverb: enabled };
+      }
+      return { ...prev, channels: nextCh };
+    });
+  };
   const anySoloActive = useMemo(
     () => Object.values(mixerState.channels).some((c) => c.solo && !c.mute),
     [mixerState.channels]
@@ -965,13 +1006,16 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 const isEffectivelyMuted =
                   !present || ch.mute || (anySoloActive && !ch.solo);
                 const hasMacroActive = ch.warmth > 0 || ch.punch > 0 || ch.space > 0;
+                const hasGateActive = (ch.gate_threshold_db ?? -70) > -69;
+                const isGateOpen = player.gateOpen[meta.key] ?? true;
                 const hasDry = Boolean(activeSession?.dereverbed_stems?.[meta.key]);
+                const isDownloadingThis = exportingMode === `single_${meta.key}`;
 
                 return (
                   <div
                     key={meta.key}
                     onClick={() => setSelectedStem(meta.key)}
-                    className={`flex cursor-pointer flex-col items-center rounded-xl border p-3.5 transition ${
+                    className={`relative flex cursor-pointer flex-col items-center rounded-xl border p-3.5 transition ${
                       !activeSession
                         ? 'border-zinc-800 bg-[#131313] opacity-80'
                         : !present
@@ -981,6 +1025,25 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                         : 'border-zinc-800 bg-[#131313] hover:border-zinc-700'
                     }`}
                   >
+                    {/* Scarica singolo strumento */}
+                    {activeSession && present && (
+                      <button
+                        disabled={exportingMode !== null}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleExport('single_stem', meta.key);
+                        }}
+                        title={`Scarica solo ${meta.name} (${exportFormat.toUpperCase()})`}
+                        className="absolute top-2 right-2 rounded-md border border-zinc-800 bg-zinc-900/90 p-1 text-zinc-400 transition hover:border-[#FFD300] hover:text-[#FFD300] disabled:opacity-40"
+                      >
+                        {isDownloadingThis ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-[#FFD300]" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                      </button>
+                    )}
+
                     <Icon className={`mb-1.5 h-6 w-6 ${meta.color}`} />
                     <span className="text-xs font-bold text-white">{meta.name}</span>
                     <span className="mt-0.5 font-mono text-[10px] font-bold text-[#FFD300]">
@@ -1061,11 +1124,27 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       </button>
                     </div>
 
-                    {/* Status pills (DSP / Dry) */}
-                    <div className="mt-2 flex min-h-[16px] items-center gap-1 text-[9px] font-bold">
+                    {/* Status pills (DSP / GATE / Dry) */}
+                    <div className="mt-2 flex min-h-[16px] flex-wrap items-center justify-center gap-1 text-[9px] font-bold">
                       {hasMacroActive && (
                         <span className="rounded bg-[#FFD300]/15 px-1.5 py-0.5 text-[#FFD300]">
                           FX
+                        </span>
+                      )}
+                      {hasGateActive && (
+                        <span
+                          title={
+                            isGateOpen
+                              ? 'Noise Gate aperto (segnale attivo)'
+                              : 'Noise Gate chiuso (ronzio tagliato)'
+                          }
+                          className={`rounded px-1.5 py-0.5 ${
+                            player.isPlaying && !isGateOpen
+                              ? 'bg-amber-500/25 text-amber-300'
+                              : 'bg-sky-500/20 text-sky-300'
+                          }`}
+                        >
+                          GATE
                         </span>
                       )}
                       {hasDry && ch.dereverb && (
@@ -1091,7 +1170,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   {activeSession && (
                     <button
                       onClick={() =>
-                        updateChannel(selectedStem, { warmth: 0, punch: 0, space: 0 })
+                        updateChannel(selectedStem, {
+                          warmth: 0,
+                          punch: 0,
+                          space: 0,
+                          reverb_type: 'room',
+                          gate_threshold_db: -70,
+                        })
                       }
                       className="text-[10px] font-semibold text-zinc-500 hover:text-zinc-200"
                     >
@@ -1165,6 +1250,96 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       }
                       className="w-full accent-[#FFD300] disabled:opacity-40"
                     />
+                    {/* 3 Tipi di Riverbero: Stanza / Sala / Chiesa */}
+                    <div className="mt-1.5 flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'room', label: 'Stanza' },
+                          { id: 'hall', label: 'Sala' },
+                          { id: 'church', label: 'Chiesa' },
+                        ] as { id: ReverbType; label: string }[]
+                      ).map((rv) => {
+                        const activeRev = (selectedChannelState.reverb_type || 'room') === rv.id;
+                        return (
+                          <button
+                            key={rv.id}
+                            disabled={!activeSession}
+                            onClick={() => updateChannel(selectedStem, { reverb_type: rv.id })}
+                            className={`flex-1 rounded-md border py-1 text-[10px] font-bold transition disabled:opacity-40 ${
+                              activeRev
+                                ? 'border-[#FFD300] bg-[#FFD300] text-black'
+                                : 'border-zinc-800 bg-[#1A1A1A] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {rv.label}
+                          </button>
+                        );
+                      })}
+                      <button
+                        disabled={!activeSession}
+                        onClick={() => {
+                          const rt: ReverbType = selectedChannelState.reverb_type || 'room';
+                          updateMixerState((prev) => {
+                            const nextCh = { ...prev.channels };
+                            for (const c of CHANNELS) {
+                              nextCh[c.key] = { ...(nextCh[c.key] || defaultChannel(c.key)), reverb_type: rt };
+                            }
+                            return { ...prev, preset: 'custom', channels: nextCh };
+                          });
+                          showToast(`Riverbero '${rt === 'room' ? 'Stanza' : rt === 'hall' ? 'Sala' : 'Chiesa'}' applicato a tutti gli strumenti`);
+                        }}
+                        title="Applica questo tipo di riverbero a tutti i 6 strumenti"
+                        className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-400 hover:border-zinc-600 hover:text-white disabled:opacity-40"
+                      >
+                        Tutti
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Noise Gate Reale per canale (anti-ronzio / anti-distorsione Basso) */}
+                  <div className="border-t border-zinc-800/80 pt-2.5">
+                    <div className="mb-1 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-zinc-300">Noise Gate</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-sky-400">
+                          {(selectedChannelState.gate_threshold_db ?? -70) <= -69
+                            ? 'OFF'
+                            : `${Math.round(selectedChannelState.gate_threshold_db ?? -70)} dB`}
+                        </span>
+                        <button
+                          disabled={!activeSession}
+                          onClick={() =>
+                            updateChannel(selectedStem, {
+                              gate_threshold_db:
+                                (selectedChannelState.gate_threshold_db ?? -70) <= -69 ? -38 : -70,
+                            })
+                          }
+                          className="rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] font-bold text-sky-300 hover:bg-zinc-700 disabled:opacity-40"
+                          title="Attiva/disattiva taglio ronzio rapido a -38 dB"
+                        >
+                          {(selectedChannelState.gate_threshold_db ?? -70) <= -69
+                            ? 'Anti-Ronzio (-38 dB)'
+                            : 'Spegni'}
+                        </button>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={-70}
+                      max={-12}
+                      step={1}
+                      disabled={!activeSession}
+                      value={selectedChannelState.gate_threshold_db ?? -70}
+                      onChange={(e) =>
+                        updateChannel(selectedStem, { gate_threshold_db: Number(e.target.value) })
+                      }
+                      className="w-full accent-sky-400 disabled:opacity-40"
+                    />
+                    {selectedStem === 'bass' && (
+                      <p className="mt-1 text-[10px] text-sky-400/90">
+                        ✓ Protezione anti-distorsione &amp; filtro sub 32 Hz attivi sul Basso fino a +12 dB.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1199,10 +1374,38 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     />
                   </label>
 
+                  {activeSession && hasAnyDereverb && (
+                    <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-emerald-500/40 bg-emerald-950/35 px-3 py-2 text-[11px]">
+                      <div>
+                        <span className="block font-bold text-emerald-300">
+                          AI De-Reverb Globale (ON / OFF)
+                        </span>
+                        {avgDereverbPct !== null && (
+                          <span className="text-[10px] text-emerald-400/80">
+                            {avgDereverbPct < 2
+                              ? 'Audio già asciutto (<2% eco rilevato)'
+                              : `−${avgDereverbPct}% eco rimosso in media`}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={allDereverbOn}
+                        onChange={(e) => handleToggleAllDereverb(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-400"
+                      />
+                    </label>
+                  )}
+
                   {activeSession && activeSession.dereverbed_stems?.[selectedStem] && (
-                    <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-[11px]">
-                      <span className="font-semibold text-emerald-300">
-                        Usa versione asciugata su {selectedChannelMeta.name}
+                    <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-[#1A1A1A] px-3 py-1.5 text-[11px]">
+                      <span className="font-semibold text-zinc-300">
+                        De-Reverb su {selectedChannelMeta.name}
+                        {typeof activeSession.dereverb_stats?.[selectedStem] === 'number' && (
+                          <span className="ml-1.5 font-mono text-[10px] text-emerald-400">
+                            (−{activeSession.dereverb_stats[selectedStem].toFixed(1)}%)
+                          </span>
+                        )}
                       </span>
                       <input
                         type="checkbox"

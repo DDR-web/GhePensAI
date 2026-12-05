@@ -506,3 +506,83 @@ class TestStudioFastAPI:
         )
         assert r_set.status_code == 200
         assert r_set.content.startswith(b"%PDF")
+
+    def test_neural_btc_sr_target_and_transient_smoothing(self):
+        from ghepensai.chord_detector.neural_btc import (
+            NeuralBTCChordRecognizer,
+            _BTC_FEATURE_CFG,
+        )
+
+        assert "sr_target" in _BTC_FEATURE_CFG
+        assert "song_hz" not in _BTC_FEATURE_CFG
+
+        events = [
+            ChordEvent(start_time=0.0, end_time=3.0, chord_label="Am", confidence=0.92),
+            ChordEvent(start_time=3.0, end_time=3.35, chord_label="C#dim", confidence=0.41),
+            ChordEvent(start_time=3.35, end_time=6.0, chord_label="F", confidence=0.90),
+        ]
+        smoothed = NeuralBTCChordRecognizer._smooth_transient_chords(events)
+        labels = [e.chord_label for e in smoothed]
+        assert "C#dim" not in labels
+        assert labels[0] == "Am" and labels[-1] == "F"
+
+    def test_structure_v2_chronological_verses_and_foote_novelty(self):
+        lines = [
+            AlignedLine(line_text="[Strumentale]", start_time=0.0, end_time=4.0, chords_above=["Am", "F"], chord_positions=[0, 8]),
+            AlignedLine(line_text="Walking down the boulevard alone tonight", start_time=4.2, end_time=8.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Watching shadows fading in the neon light", start_time=8.2, end_time=12.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Dream of Californication every night", start_time=14.2, end_time=18.0, chords_above=["C", "G"], chord_positions=[0, 18]),
+            AlignedLine(line_text="Dream of Californication burning bright", start_time=18.2, end_time=22.0, chords_above=["Dm", "Am"], chord_positions=[0, 18]),
+            AlignedLine(line_text="Second verse is telling a brand new tale", start_time=24.5, end_time=28.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Crossing over oceans on a silver sail", start_time=28.2, end_time=32.0, chords_above=["Am", "F"], chord_positions=[0, 20]),
+            AlignedLine(line_text="Dream of Californication every night", start_time=34.2, end_time=38.0, chords_above=["C", "G"], chord_positions=[0, 18]),
+            AlignedLine(line_text="Dream of Californication burning bright", start_time=38.2, end_time=42.0, chords_above=["Dm", "Am"], chord_positions=[0, 18]),
+        ]
+        tl = ChordTimeline(events=[], bpm=96.0, estimated_key="Am", duration_seconds=44.0)
+        sheet = StructureDetector(StructureConfig()).detect(
+            aligned_lines=lines,
+            chord_timeline=tl,
+            bpm=96.0,
+            title="Structure v2 Test",
+            duration_seconds=44.0,
+        )
+        labels = [s.label for s in sheet.sections]
+        assert labels[0] == "Intro"
+        assert "Strofa 1" in labels and "Strofa 2" in labels
+        assert labels.index("Strofa 1") < labels.index("Strofa 2")
+        assert labels.count("Ritornello") == 2
+        assert labels[1] != "Ponte"
+
+        # Foote novelty on synthetic 2-block embeddings (change at t=20s)
+        rng = np.random.default_rng(42)
+        ft = np.linspace(0.0, 40.0, 400, dtype=np.float32)
+        v1 = np.zeros(16, dtype=np.float32); v1[:8] = 1.0
+        v2 = np.zeros(16, dtype=np.float32); v2[8:] = 1.0
+        emb = np.vstack([
+            np.tile(v1, (200, 1)) + 0.02 * rng.standard_normal((200, 16)),
+            np.tile(v2, (200, 1)) + 0.02 * rng.standard_normal((200, 16)),
+        ]).astype(np.float32)
+        peaks = StructureDetector._compute_novelty_boundaries(emb, ft)
+        assert any(18.0 <= p <= 22.0 for p in peaks), f"Expected Foote peak near 20s, got {peaks}"
+
+    def test_qwen3_timestamp_collapse_guard(self, tmp_path: Path):
+        import soundfile as sf
+        from ghepensai.transcriber.qwen_asr_adapter import Qwen3ASRAdapter
+
+        sr = 8000
+        sig = np.zeros(sr * 10, dtype=np.float32)
+        # Voce attiva tra 2.0s e 8.0s
+        t = np.linspace(0, 6.0, sr * 6, endpoint=False, dtype=np.float32)
+        sig[sr * 2 : sr * 8] = 0.25 * np.sin(2 * np.pi * 300 * t)
+        wav = tmp_path / "collapse.wav"
+        sf.write(str(wav), sig, sr)
+
+        collapsed_words = [
+            WordEvent(start_time=100.0, end_time=100.05, text=f"word{i}")
+            for i in range(10)
+        ]
+        fixed = Qwen3ASRAdapter._fix_collapsed_timestamps(collapsed_words, wav, time_offset=100.0)
+        assert len(fixed) == 10
+        assert fixed[0].start_time >= 101.5
+        assert fixed[-1].end_time <= 108.5
+        assert fixed[-1].end_time - fixed[0].start_time >= 4.5

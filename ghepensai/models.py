@@ -239,6 +239,8 @@ class StemChannelState(BaseModel):
     warmth: float = Field(default=0.0, ge=0.0, le=100.0)
     punch: float = Field(default=0.0, ge=0.0, le=100.0)
     space: float = Field(default=0.0, ge=0.0, le=100.0)
+    reverb_type: str = Field(default="room", description="room | hall | church")
+    gate_threshold_db: float = Field(default=-70.0, ge=-70.0, le=-12.0)
     dereverb: bool = False
 
 
@@ -265,6 +267,7 @@ class MixerSession(BaseModel):
     separation_engine: str = "bs_roformer_6s"
     stems: dict[str, str] = Field(default_factory=dict)
     dereverbed_stems: dict[str, str] = Field(default_factory=dict)
+    dereverb_stats: dict[str, float] = Field(default_factory=dict)
     mixer_state: MixerState = Field(default_factory=MixerState)
     linked_project_id: Optional[str] = None
 

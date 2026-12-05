@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from './lib/api';
 import type {
+  AsrEngine,
   AudioStemSource,
   JobStatus,
   NotationMode,
@@ -53,7 +54,7 @@ const PIPELINE_STEPS = [
   { key: 'separation', label: '1. 2-Stem AI' },
   { key: 'beats', label: '2. Beat This!' },
   { key: 'chords', label: '3. BTC Accordi' },
-  { key: 'lyrics', label: '4. Qwen3-ASR' },
+  { key: 'lyrics', label: '4. Whisper ASR' },
   { key: 'structure', label: '5. Canzoniere' },
 ];
 
@@ -69,6 +70,7 @@ export default function App() {
   const [customTitle, setCustomTitle] = useState('');
   const [language, setLanguage] = useState('auto');
   const [tierOverride, setTierOverride] = useState<'auto' | PerformanceTier>('auto');
+  const [asrEngine, setAsrEngine] = useState<AsrEngine>('whisper');
   const [snapMs, setSnapMs] = useState(140);
   const [preLyrics, setPreLyrics] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -208,6 +210,7 @@ export default function App() {
       snapToleranceMs: snapMs,
       customLyrics: preLyrics.trim() || undefined,
       useLrclib: false, // 100% locale di default
+      asrEngine,
     });
     const initStatus = await api.getJobStatus(res.job_id);
     setActiveJob(initStatus);
@@ -281,7 +284,7 @@ export default function App() {
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
-              100% Locale · BS/Mel-Band RoFormer · Pedalboard DSP · Neural BTC 170+ · Qwen3-ASR
+              100% Locale · BS/Mel-Band RoFormer · Pedalboard DSP · Neural BTC 170+ · Whisper Large-v3-Turbo
             </p>
           </div>
         </div>
@@ -481,6 +484,19 @@ export default function App() {
 
                   {showAdvanced && (
                     <div className="space-y-2.5 border-t border-zinc-800 pt-2.5">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-zinc-400">
+                          Motore Trascrizione Testo (ASR)
+                        </label>
+                        <select
+                          value={asrEngine}
+                          onChange={(e) => setAsrEngine(e.target.value as AsrEngine)}
+                          className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                        >
+                          <option value="whisper">Whisper Large-v3-Turbo (Consigliato · Qualità)</option>
+                          <option value="qwen3">Qwen3-ASR 1.7B (Sperimentale GPU)</option>
+                        </select>
+                      </div>
                       <div>
                         <div className="mb-1 flex justify-between text-[11px]">
                           <span className="text-zinc-400">Snap Metrico Beat</span>

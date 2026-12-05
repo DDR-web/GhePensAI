@@ -45,6 +45,45 @@ STEM_LABELS_IT: dict[str, str] = {
     "other": "Altro",
 }
 
+REVERB_PROFILES: dict[str, dict] = {
+    "room": {
+        "id": "room",
+        "name": "Stanza",
+        "description": "Ambiente corto e intimo da studio (~0.75s).",
+        "room_size_base": 0.32,
+        "room_size_span": 0.22,
+        "damping": 0.68,
+        "wet_max": 0.44,
+        "dry_drop": 0.10,
+        "width": 0.80,
+        "pre_delay_ms": 0.0,
+    },
+    "hall": {
+        "id": "hall",
+        "name": "Sala",
+        "description": "Sala da concerto calda e avvolgente (~2.2s).",
+        "room_size_base": 0.62,
+        "room_size_span": 0.22,
+        "damping": 0.42,
+        "wet_max": 0.58,
+        "dry_drop": 0.18,
+        "width": 0.95,
+        "pre_delay_ms": 22.0,
+    },
+    "church": {
+        "id": "church",
+        "name": "Chiesa",
+        "description": "Cattedrale lunga, maestosa e brillante (~4.8s).",
+        "room_size_base": 0.88,
+        "room_size_span": 0.10,
+        "damping": 0.18,
+        "wet_max": 0.72,
+        "dry_drop": 0.28,
+        "width": 1.0,
+        "pre_delay_ms": 45.0,
+    },
+}
+
 # ---------------------------------------------------------------------------
 # Preset rapidi pensati per la sala prove
 # ---------------------------------------------------------------------------
@@ -65,12 +104,12 @@ MIXER_PRESETS: dict[str, dict] = {
         "room_cleanup": True,
         "target_lufs": -14.0,
         "channels": {
-            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 20.0, "punch": 35.0, "space": 18.0},
-            "guitar": {"volume_db": -0.5, "pan": -0.22, "warmth": 25.0, "punch": 25.0, "space": 12.0},
-            "bass": {"volume_db": 0.5, "pan": 0.0, "warmth": 45.0, "punch": 30.0, "space": 0.0},
-            "drums": {"volume_db": -1.0, "pan": 0.0, "warmth": 15.0, "punch": 40.0, "space": 10.0},
-            "piano": {"volume_db": -0.5, "pan": 0.22, "warmth": 20.0, "punch": 15.0, "space": 18.0},
-            "other": {"volume_db": -1.5, "pan": 0.0, "warmth": 15.0, "punch": 15.0, "space": 15.0},
+            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 20.0, "punch": 35.0, "space": 18.0, "reverb_type": "room", "gate_threshold_db": -48.0},
+            "guitar": {"volume_db": -0.5, "pan": -0.22, "warmth": 25.0, "punch": 25.0, "space": 12.0, "reverb_type": "room", "gate_threshold_db": -52.0},
+            "bass": {"volume_db": 0.5, "pan": 0.0, "warmth": 45.0, "punch": 30.0, "space": 0.0, "reverb_type": "room", "gate_threshold_db": -42.0},
+            "drums": {"volume_db": -1.0, "pan": 0.0, "warmth": 15.0, "punch": 40.0, "space": 10.0, "reverb_type": "room", "gate_threshold_db": -50.0},
+            "piano": {"volume_db": -0.5, "pan": 0.22, "warmth": 20.0, "punch": 15.0, "space": 18.0, "reverb_type": "hall"},
+            "other": {"volume_db": -1.5, "pan": 0.0, "warmth": 15.0, "punch": 15.0, "space": 15.0, "reverb_type": "room"},
         },
     },
     "rehearsal_fix": {
@@ -80,12 +119,12 @@ MIXER_PRESETS: dict[str, dict] = {
         "room_cleanup": True,
         "target_lufs": -14.0,
         "channels": {
-            "vocals": {"volume_db": 3.0, "pan": 0.0, "warmth": 30.0, "punch": 50.0, "space": 14.0, "dereverb": True},
-            "guitar": {"volume_db": -1.0, "pan": -0.25, "warmth": 35.0, "punch": 25.0, "space": 8.0, "dereverb": True},
-            "bass": {"volume_db": 1.0, "pan": 0.0, "warmth": 50.0, "punch": 35.0, "space": 0.0},
-            "drums": {"volume_db": -2.5, "pan": 0.0, "warmth": 20.0, "punch": 35.0, "space": 5.0, "dereverb": True},
-            "piano": {"volume_db": 0.0, "pan": 0.25, "warmth": 25.0, "punch": 20.0, "space": 10.0},
-            "other": {"volume_db": -2.5, "pan": 0.0, "warmth": 20.0, "punch": 15.0, "space": 5.0},
+            "vocals": {"volume_db": 3.0, "pan": 0.0, "warmth": 30.0, "punch": 50.0, "space": 14.0, "reverb_type": "room", "gate_threshold_db": -42.0, "dereverb": True},
+            "guitar": {"volume_db": -1.0, "pan": -0.25, "warmth": 35.0, "punch": 25.0, "space": 8.0, "reverb_type": "room", "gate_threshold_db": -44.0, "dereverb": True},
+            "bass": {"volume_db": 1.0, "pan": 0.0, "warmth": 50.0, "punch": 35.0, "space": 0.0, "reverb_type": "room", "gate_threshold_db": -38.0},
+            "drums": {"volume_db": -2.5, "pan": 0.0, "warmth": 20.0, "punch": 35.0, "space": 5.0, "reverb_type": "room", "gate_threshold_db": -44.0, "dereverb": True},
+            "piano": {"volume_db": 0.0, "pan": 0.25, "warmth": 25.0, "punch": 20.0, "space": 10.0, "reverb_type": "room"},
+            "other": {"volume_db": -2.5, "pan": 0.0, "warmth": 20.0, "punch": 15.0, "space": 5.0, "reverb_type": "room"},
         },
     },
     "live_punch": {
@@ -95,12 +134,12 @@ MIXER_PRESETS: dict[str, dict] = {
         "room_cleanup": True,
         "target_lufs": -13.0,
         "channels": {
-            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 25.0, "punch": 55.0, "space": 22.0},
-            "guitar": {"volume_db": 1.0, "pan": -0.35, "warmth": 35.0, "punch": 50.0, "space": 15.0},
-            "bass": {"volume_db": 1.5, "pan": 0.0, "warmth": 55.0, "punch": 45.0, "space": 0.0},
-            "drums": {"volume_db": 0.5, "pan": 0.0, "warmth": 25.0, "punch": 65.0, "space": 15.0},
-            "piano": {"volume_db": 0.0, "pan": 0.35, "warmth": 20.0, "punch": 30.0, "space": 20.0},
-            "other": {"volume_db": -1.0, "pan": 0.0, "warmth": 20.0, "punch": 25.0, "space": 15.0},
+            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 25.0, "punch": 55.0, "space": 24.0, "reverb_type": "hall", "gate_threshold_db": -46.0},
+            "guitar": {"volume_db": 1.0, "pan": -0.35, "warmth": 35.0, "punch": 50.0, "space": 16.0, "reverb_type": "room", "gate_threshold_db": -46.0},
+            "bass": {"volume_db": 1.5, "pan": 0.0, "warmth": 55.0, "punch": 45.0, "space": 0.0, "reverb_type": "room", "gate_threshold_db": -40.0},
+            "drums": {"volume_db": 0.5, "pan": 0.0, "warmth": 25.0, "punch": 65.0, "space": 18.0, "reverb_type": "hall", "gate_threshold_db": -46.0},
+            "piano": {"volume_db": 0.0, "pan": 0.35, "warmth": 20.0, "punch": 30.0, "space": 22.0, "reverb_type": "hall"},
+            "other": {"volume_db": -1.0, "pan": 0.0, "warmth": 20.0, "punch": 25.0, "space": 15.0, "reverb_type": "room"},
         },
     },
     "vocal_focus": {
@@ -110,12 +149,12 @@ MIXER_PRESETS: dict[str, dict] = {
         "room_cleanup": True,
         "target_lufs": -14.0,
         "channels": {
-            "vocals": {"volume_db": 4.0, "pan": 0.0, "warmth": 20.0, "punch": 55.0, "space": 10.0, "dereverb": True},
-            "guitar": {"volume_db": -2.5, "pan": -0.2, "warmth": 20.0, "punch": 15.0, "space": 8.0},
-            "bass": {"volume_db": -1.5, "pan": 0.0, "warmth": 35.0, "punch": 20.0, "space": 0.0},
-            "drums": {"volume_db": -3.5, "pan": 0.0, "warmth": 10.0, "punch": 20.0, "space": 0.0},
-            "piano": {"volume_db": -2.0, "pan": 0.2, "warmth": 15.0, "punch": 15.0, "space": 10.0},
-            "other": {"volume_db": -3.5, "pan": 0.0, "warmth": 10.0, "punch": 10.0, "space": 5.0},
+            "vocals": {"volume_db": 4.0, "pan": 0.0, "warmth": 20.0, "punch": 55.0, "space": 10.0, "reverb_type": "room", "gate_threshold_db": -44.0, "dereverb": True},
+            "guitar": {"volume_db": -2.5, "pan": -0.2, "warmth": 20.0, "punch": 15.0, "space": 8.0, "reverb_type": "room"},
+            "bass": {"volume_db": -1.5, "pan": 0.0, "warmth": 35.0, "punch": 20.0, "space": 0.0, "reverb_type": "room", "gate_threshold_db": -42.0},
+            "drums": {"volume_db": -3.5, "pan": 0.0, "warmth": 10.0, "punch": 20.0, "space": 0.0, "reverb_type": "room"},
+            "piano": {"volume_db": -2.0, "pan": 0.2, "warmth": 15.0, "punch": 15.0, "space": 10.0, "reverb_type": "room"},
+            "other": {"volume_db": -3.5, "pan": 0.0, "warmth": 10.0, "punch": 10.0, "space": 5.0, "reverb_type": "room"},
         },
     },
     "acoustic_warm": {
@@ -125,12 +164,12 @@ MIXER_PRESETS: dict[str, dict] = {
         "room_cleanup": False,
         "target_lufs": -15.0,
         "channels": {
-            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 40.0, "punch": 20.0, "space": 32.0},
-            "guitar": {"volume_db": 0.5, "pan": -0.18, "warmth": 50.0, "punch": 15.0, "space": 28.0},
-            "bass": {"volume_db": 0.0, "pan": 0.0, "warmth": 55.0, "punch": 15.0, "space": 8.0},
-            "drums": {"volume_db": -2.0, "pan": 0.0, "warmth": 30.0, "punch": 20.0, "space": 20.0},
-            "piano": {"volume_db": 0.5, "pan": 0.18, "warmth": 40.0, "punch": 10.0, "space": 30.0},
-            "other": {"volume_db": -1.0, "pan": 0.0, "warmth": 35.0, "punch": 10.0, "space": 25.0},
+            "vocals": {"volume_db": 1.5, "pan": 0.0, "warmth": 40.0, "punch": 20.0, "space": 35.0, "reverb_type": "hall"},
+            "guitar": {"volume_db": 0.5, "pan": -0.18, "warmth": 50.0, "punch": 15.0, "space": 30.0, "reverb_type": "hall"},
+            "bass": {"volume_db": 0.0, "pan": 0.0, "warmth": 55.0, "punch": 15.0, "space": 6.0, "reverb_type": "room", "gate_threshold_db": -46.0},
+            "drums": {"volume_db": -2.0, "pan": 0.0, "warmth": 30.0, "punch": 20.0, "space": 20.0, "reverb_type": "room"},
+            "piano": {"volume_db": 0.5, "pan": 0.18, "warmth": 40.0, "punch": 10.0, "space": 35.0, "reverb_type": "church"},
+            "other": {"volume_db": -1.0, "pan": 0.0, "warmth": 35.0, "punch": 10.0, "space": 25.0, "reverb_type": "hall"},
         },
     },
 }
@@ -219,18 +258,32 @@ def apply_channel_dsp(
     warmth = float(np.clip(channel.warmth, 0.0, 100.0)) / 100.0
     punch = float(np.clip(channel.punch, 0.0, 100.0)) / 100.0
     space = float(np.clip(channel.space, 0.0, 100.0)) / 100.0
+    gate_db = float(np.clip(getattr(channel, "gate_threshold_db", -70.0), -70.0, -12.0))
+    reverb_key = str(getattr(channel, "reverb_type", "room") or "room").lower()
+    if reverb_key not in REVERB_PROFILES:
+        reverb_key = "room"
     stem = channel.stem_name.lower()
 
-    needs_board = room_cleanup or warmth > 0.005 or punch > 0.005 or space > 0.005
+    has_explicit_gate = gate_db > -69.0
+    needs_board = (
+        room_cleanup
+        or has_explicit_gate
+        or stem == "bass"
+        or warmth > 0.005
+        or punch > 0.005
+        or space > 0.005
+    )
 
     if needs_board:
         try:
             from pedalboard import (
                 Compressor,
+                Delay,
                 Distortion,
                 Gain,
                 HighpassFilter,
                 HighShelfFilter,
+                Limiter,
                 LowShelfFilter,
                 NoiseGate,
                 PeakFilter,
@@ -240,78 +293,99 @@ def apply_channel_dsp(
 
             plugins = []
 
-            # 0. Pulizia sala prove: toglie sub-rimbombo fangoso e bleed nei silenzi
-            if room_cleanup:
-                hp_hz = 38.0 if stem in ("bass", "drums") else 82.0
-                plugins.append(HighpassFilter(cutoff_frequency_hz=hp_hz))
-                if stem in ("vocals", "guitar", "drums"):
-                    gate_db = -42.0 if stem == "vocals" else -46.0
-                    plugins.append(
-                        NoiseGate(
-                            threshold_db=gate_db,
-                            ratio=2.4,
-                            attack_ms=4.0,
-                            release_ms=140.0,
-                        )
+            # 0A. Noise Gate REALE per primo nella catena (prima di EQ/Gain/Comp!)
+            if has_explicit_gate:
+                plugins.append(
+                    NoiseGate(
+                        threshold_db=gate_db,
+                        ratio=8.0,
+                        attack_ms=2.0,
+                        release_ms=95.0,
                     )
+                )
+            elif room_cleanup and stem in ("vocals", "guitar", "bass", "drums"):
+                auto_gate = -42.0 if stem == "vocals" else -46.0
+                plugins.append(
+                    NoiseGate(
+                        threshold_db=auto_gate,
+                        ratio=4.5,
+                        attack_ms=3.0,
+                        release_ms=110.0,
+                    )
+                )
 
-            # 1. Macro CORPO / CALORE (warmth)
+            # 0B. Filtro sub-sonico: sempre 32 Hz sul basso (evita distorsione sub),
+            # e pulizia rimbombo sala prove sugli altri canali
+            if stem == "bass":
+                plugins.append(HighpassFilter(cutoff_frequency_hz=32.0))
+            elif room_cleanup:
+                hp_hz = 38.0 if stem == "drums" else 85.0
+                plugins.append(HighpassFilter(cutoff_frequency_hz=hp_hz))
+
+            # 1. Macro CORPO / CALORE (warmth) — ben udibile, MAI Distortion sul basso
             if warmth > 0.005:
-                low_hz = 130.0 if stem in ("bass", "drums") else 210.0
+                low_hz = 120.0 if stem in ("bass", "drums") else 210.0
                 plugins.append(
                     LowShelfFilter(
                         cutoff_frequency_hz=low_hz,
-                        gain_db=round(warmth * 6.0, 2),
+                        gain_db=round(warmth * 8.5, 2),
                         q=0.75,
                     )
                 )
-                # Leggera saturazione armonica analogica (calore senza distorsione dura)
-                if warmth > 0.15:
-                    plugins.append(Distortion(drive_db=round(warmth * 4.5, 2)))
-                # Smussa leggermente gli acuti metallici del microfono telefono
+                if stem != "bass" and warmth > 0.12:
+                    plugins.append(Distortion(drive_db=round(warmth * 6.5, 2)))
                 plugins.append(
                     HighShelfFilter(
-                        cutoff_frequency_hz=9200.0,
-                        gain_db=round(-warmth * 2.2, 2),
+                        cutoff_frequency_hz=8500.0,
+                        gain_db=round(-warmth * 3.5, 2),
                         q=0.7,
                     )
                 )
 
-            # 2. Macro SPINTA / PRESENZA (punch)
+            # 2. Macro SPINTA / PRESENZA (punch) — presenza + compressione musicale ben udibile
             if punch > 0.005:
                 presence_hz = (
                     3200.0 if stem == "vocals"
                     else 2200.0 if stem in ("guitar", "piano")
-                    else 900.0 if stem == "bass"
+                    else 850.0 if stem == "bass"
                     else 3800.0
                 )
                 plugins.append(
                     PeakFilter(
                         cutoff_frequency_hz=presence_hz,
-                        gain_db=round(punch * 4.5, 2),
+                        gain_db=round(punch * 6.5, 2),
                         q=1.1,
                     )
                 )
                 plugins.append(
                     Compressor(
-                        threshold_db=round(-10.0 - punch * 14.0, 2),
-                        ratio=round(1.5 + punch * 3.0, 2),
-                        attack_ms=8.0 if stem == "drums" else 14.0,
-                        release_ms=110.0,
+                        threshold_db=round(-12.0 - punch * 18.0, 2),
+                        ratio=round(1.8 + punch * 3.7, 2),
+                        attack_ms=6.0 if stem == "drums" else 12.0,
+                        release_ms=100.0,
                     )
                 )
-                # Auto makeup gain dolce per mantenere energia percepita
-                plugins.append(Gain(gain_db=round(punch * 2.8, 2)))
+                plugins.append(Gain(gain_db=round(punch * 3.0, 2)))
 
-            # 3. Macro SPAZIO / AMBIENTE (space)
+            # 3. Macro SPAZIO / AMBIENTE (space) — 3 riverberi distinti (Stanza / Sala / Chiesa)
             if space > 0.005:
+                rp = REVERB_PROFILES[reverb_key]
+                pre_ms = float(rp.get("pre_delay_ms", 0.0))
+                if pre_ms > 1.0:
+                    plugins.append(
+                        Delay(
+                            delay_seconds=pre_ms / 1000.0,
+                            feedback=0.0,
+                            mix=round(min(0.32, space * 0.30), 3),
+                        )
+                    )
                 plugins.append(
                     Reverb(
-                        room_size=round(0.32 + space * 0.36, 3),
-                        damping=0.55,
-                        wet_level=round(space * 0.36, 3),
-                        dry_level=round(1.0 - space * 0.12, 3),
-                        width=0.88,
+                        room_size=round(min(0.99, rp["room_size_base"] + space * rp["room_size_span"]), 3),
+                        damping=float(rp["damping"]),
+                        wet_level=round(space * float(rp["wet_max"]), 3),
+                        dry_level=round(max(0.45, 1.0 - space * float(rp["dry_drop"])), 3),
+                        width=float(rp["width"]),
                     )
                 )
 
@@ -321,10 +395,36 @@ def apply_channel_dsp(
         except Exception as exc:
             logger.warning("Pedalboard DSP fallback sul canale '%s': %s", stem, exc)
 
-    # 4. Volume & Pan stereo constant-power
+    # 4. Volume & Protezione Anti-Clipping per canale (fondamentale sul Basso a +12 dB!)
     lin_gain = 10.0 ** (float(channel.volume_db) / 20.0)
     if abs(lin_gain - 1.0) > 1e-4:
         out = out * lin_gain
+
+    peak_after = float(np.max(np.abs(out))) if out.size else 0.0
+    if stem == "bass" and (channel.volume_db > 0.5 or peak_after > 0.72):
+        try:
+            from pedalboard import Compressor, Limiter, Pedalboard
+
+            out = Pedalboard([
+                Compressor(threshold_db=-6.0, ratio=3.5, attack_ms=12.0, release_ms=120.0),
+                Limiter(threshold_db=-1.0, release_ms=65.0),
+            ])(out, sample_rate)
+        except Exception:
+            if peak_after > 0.92:
+                out = np.tanh(out * 0.95) * 0.92
+    elif peak_after > 0.92:
+        try:
+            from pedalboard import Limiter, Pedalboard
+
+            out = Pedalboard([Limiter(threshold_db=-1.0, release_ms=60.0)])(out, sample_rate)
+        except Exception:
+            out = out * (0.92 / peak_after)
+
+    # Hard-ceiling safety guard (previene overshoot sul primo campione del Limiter)
+    post_lim_peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if post_lim_peak > 0.96:
+        out = out * (0.96 / post_lim_peak)
+
     out = _apply_constant_power_pan(out, channel.pan)
     return out.astype(np.float32, copy=False)
 
@@ -610,3 +710,57 @@ def export_stems_zip(
                     _write_audio_file(stereo, sample_rate, out_file, audio_format=fmt)
                     zf.write(out_file, arcname=out_name)
     return zip_path
+
+
+def export_single_stem(
+    stems: dict[str, str],
+    stem_name: str,
+    mixer_state: MixerState,
+    output_path: Path,
+    *,
+    dereverbed_stems: Optional[dict[str, str]] = None,
+    apply_dsp: bool = True,
+    audio_format: str = "wav",
+    sample_rate: int = 44100,
+) -> Path:
+    """Esporta un singolo strumento isolato (con DSP opzionale e protezione -0.5 dBFS)."""
+    key = stem_name.lower()
+    if key not in stems:
+        raise KeyError(f"Stem '{stem_name}' non disponibile nella sessione.")
+
+    derev_map = dereverbed_stems or {}
+    channels_map = mixer_state.channels or {}
+    ch = channels_map.get(key) or StemChannelState(stem_name=key)
+
+    src_path = Path(stems[key])
+    if ch.dereverb and key in derev_map:
+        cand = Path(derev_map[key])
+        if cand.exists() and cand.stat().st_size > 0:
+            src_path = cand
+    if not src_path.exists():
+        raise FileNotFoundError(f"File audio dello stem '{stem_name}' non trovato: {src_path}")
+
+    stereo = _load_stem_resampled(src_path, target_sr=sample_rate)
+    if apply_dsp:
+        ch_export = ch.model_copy(update={"mute": False, "solo": False})
+        stereo = apply_channel_dsp(
+            stereo,
+            sample_rate=sample_rate,
+            channel=ch_export,
+            room_cleanup=mixer_state.room_cleanup,
+        )
+
+    # True-peak safety limiter a -0.5 dBFS
+    peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
+    if peak > 0.944:
+        try:
+            from pedalboard import Limiter, Pedalboard
+
+            stereo = Pedalboard([Limiter(threshold_db=-0.5, release_ms=60.0)])(stereo, sample_rate)
+        except Exception:
+            stereo = stereo * (0.944 / peak)
+        peak2 = float(np.max(np.abs(stereo))) if stereo.size else 0.0
+        if peak2 > 0.99:
+            stereo = stereo * (0.99 / peak2)
+
+    return _write_audio_file(stereo, sample_rate, Path(output_path), audio_format=audio_format)

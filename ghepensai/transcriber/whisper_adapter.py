@@ -175,12 +175,12 @@ class TranscriptConfig:
     initial_prompt: Optional[str] = None
     beam_size:    int   = 5
     temperature:  float = 0.0
-    condition_on_previous_text: bool = True
+    condition_on_previous_text: bool = False
 
     # ── VAD (Voice Activity Detection) ────────────────────────────────────
     vad_filter:         bool  = True
-    vad_min_silence_ms: int   = 600
-    vad_speech_pad_ms:  int   = 200
+    vad_min_silence_ms: int   = 500
+    vad_speech_pad_ms:  int   = 350
 
     # ── Filtri qualità segmento (Whisper-interno) ─────────────────────────
     no_speech_threshold:         float = 0.60   # p(silenzio) > 0.6 → scarta
@@ -333,6 +333,33 @@ class WhisperTranscriber:
                 vad_filter=False,
             )
             words, raw_text = self._consume_segments(segments_generator)
+
+        # ── Vocal RMS silence gate + filtro parola isolata di coda ─────────
+        before_count = len(words)
+        if words:
+            try:
+                from ghepensai.transcriber.qwen_asr_adapter import filter_silent_vocal_words
+
+                words = filter_silent_vocal_words(words, vocals_path)
+            except Exception as exc:
+                logger.debug("Vocal RMS silence gate saltato: %s", exc)
+
+        # Scarta eventuale singola parola fantasma isolata nel fade-out finale
+        if (
+            len(words) >= 2
+            and words[-1].probability < 0.45
+            and (words[-1].start_time - words[-2].end_time) > 5.0
+        ):
+            logger.info(
+                "Parola isolata di coda filtrata (p=%.2f, gap=%.1fs): '%s'",
+                words[-1].probability,
+                words[-1].start_time - words[-2].end_time,
+                words[-1].text,
+            )
+            words = words[:-1]
+
+        if len(words) != before_count:
+            raw_text = " ".join(w.text for w in words)
 
         elapsed = time.perf_counter() - t0
         logger.info(

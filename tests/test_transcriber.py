@@ -206,10 +206,10 @@ class TestTranscriptConfig:
         cfg = TranscriptConfig()
         assert cfg.temperature == 0.0
 
-    def test_condition_on_previous_text_enabled(self):
-        """condition_on_previous_text=True aiuta la coerenza dialettale."""
+    def test_condition_on_previous_text_disabled_by_default(self):
+        """condition_on_previous_text=False evita loop di allucinazione sugli assoli."""
         cfg = TranscriptConfig()
-        assert cfg.condition_on_previous_text is True
+        assert cfg.condition_on_previous_text is False
 
 
 # ===========================================================================

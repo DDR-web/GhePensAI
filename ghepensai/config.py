@@ -98,7 +98,10 @@ BEAT_THIS_DEVICE = os.getenv(
 # ---------------------------------------------------------------------------
 # FASE 3 — Local Multilingual Singing ASR & Forced Alignment (100% Offline Default)
 # ---------------------------------------------------------------------------
-TRANSCRIBER_ENGINE = os.getenv("TRANSCRIBER_ENGINE", "qwen3")
+TRANSCRIBER_ENGINE = os.getenv(
+    "GHEPENSAI_TRANSCRIBER",
+    os.getenv("TRANSCRIBER_ENGINE", "whisper"),
+)
 LYRICS_LOOKUP_ENABLED = os.getenv("LYRICS_LOOKUP_ENABLED", "0").lower() in ("1", "true", "yes")
 LRCLIB_BASE_URL = os.getenv("LRCLIB_BASE_URL", "https://lrclib.net/api")
 LRCLIB_TIMEOUT = float(os.getenv("LRCLIB_TIMEOUT", "6.0"))

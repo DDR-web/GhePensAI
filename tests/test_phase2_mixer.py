@@ -331,3 +331,53 @@ class TestPhase2MixerAPI:
             # Il file mixed.wav passato al Canzoniere deve esistere su disco!
             passed_audio = m_sub.call_args.kwargs["audio_path"]
             assert Path(passed_audio).exists()
+
+        # Export single_stem (solo Basso)
+        r_single = client.post(
+            "/api/mixer/sessions/mix_test_01/export",
+            json={
+                "mode": "single_stem",
+                "target_stem": "bass",
+                "audio_format": "wav",
+                "apply_dsp": True,
+            },
+        )
+        assert r_single.status_code == 200
+        assert r_single.content[:4] == b"RIFF"
+
+    def test_noise_gate_bass_antilimiter_and_three_reverbs(self):
+        sr = 44100
+        # 1. Noise Gate: -48 dBFS hum nella prima metà, -10 dBFS nota nella seconda metà
+        t = np.linspace(0, 2.0, sr * 2, endpoint=False, dtype=np.float32)
+        hum = 0.004 * np.sin(2 * np.pi * 60.0 * t[:sr])
+        note = 0.32 * np.sin(2 * np.pi * 110.0 * t[sr:])
+        mono = np.concatenate([hum, note])
+        stereo = np.stack([mono, mono], axis=0)
+
+        ch_gated = StemChannelState(stem_name="bass", gate_threshold_db=-30.0)
+        out_gated = apply_channel_dsp(stereo, sr, ch_gated)
+        hum_rms_in = float(np.sqrt(np.mean(stereo[:, int(sr * 0.2) : int(sr * 0.8)] ** 2)))
+        hum_rms_out = float(np.sqrt(np.mean(out_gated[:, int(sr * 0.2) : int(sr * 0.8)] ** 2)))
+        note_rms_out = float(np.sqrt(np.mean(out_gated[:, int(sr * 1.2) : int(sr * 1.8)] ** 2)))
+        assert hum_rms_out < hum_rms_in * 0.35, f"Gate did not attenuate hum enough: {hum_rms_out} vs {hum_rms_in}"
+        assert note_rms_out > 0.15, f"Gate cut loud note: {note_rms_out}"
+
+        # 2. Bass boost +12 dB con warmth & punch: zero clipping (> 0.99 vietato)
+        loud_bass = 0.55 * np.sin(2 * np.pi * 82.4 * t)
+        bass_stereo = np.stack([loud_bass, loud_bass], axis=0)
+        ch_boost = StemChannelState(stem_name="bass", volume_db=12.0, warmth=80.0, punch=60.0)
+        out_boost = apply_channel_dsp(bass_stereo, sr, ch_boost)
+        peak = float(np.max(np.abs(out_boost)))
+        assert peak <= 0.99, f"Bass +12 dB clipped: peak={peak}"
+
+        # 3. 3 Riverberi distinti (Stanza < Sala < Chiesa per energia coda)
+        burst = np.zeros(sr * 3, dtype=np.float32)
+        burst[: int(sr * 0.12)] = 0.5 * np.sin(2 * np.pi * 440.0 * t[: int(sr * 0.12)])
+        burst_stereo = np.stack([burst, burst], axis=0)
+        tail_slice = slice(int(sr * 0.6), int(sr * 2.5))
+        energies = {}
+        for rtype in ("room", "hall", "church"):
+            ch_rev = StemChannelState(stem_name="vocals", space=75.0, reverb_type=rtype)
+            out_rev = apply_channel_dsp(burst_stereo, sr, ch_rev)
+            energies[rtype] = float(np.sqrt(np.mean(out_rev[:, tail_slice] ** 2)))
+        assert energies["church"] > energies["hall"] > energies["room"], f"Unexpected reverb tail order: {energies}"

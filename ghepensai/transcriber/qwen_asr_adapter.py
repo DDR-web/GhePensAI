@@ -636,7 +636,93 @@ class Qwen3ASRAdapter:
                             probability=0.98,
                         )
                     )
+        words = self._fix_collapsed_timestamps(words, wav_path, time_offset)
         return words, raw_text, rep_lang
+
+    @staticmethod
+    def _fix_collapsed_timestamps(
+        words: list[WordEvent],
+        wav_path: str | Path,
+        time_offset: float,
+    ) -> list[WordEvent]:
+        """
+        Timestamp-Collapse Guard per Qwen3-ForcedAligner:
+        se >= 5 parole e >= 75% condividono uno span < 0.25s (bug noto di
+        ForcedAligner su chunk lunghi/rumorosi), ridistribuisce linearmente i
+        timestamp proporzionalmente alla lunghezza delle parole lungo lo span
+        vocale attivo (finestre RMS 250ms >= 15% del picco) del chunk WAV.
+        """
+        if len(words) < 5:
+            return words
+
+        starts = np.array([w.start_time for w in words], dtype=float)
+        # Verifica se almeno il 75% delle parole ricade dentro una finestra di 0.25s
+        collapsed = False
+        n = len(starts)
+        needed = int(np.ceil(0.75 * n))
+        sorted_starts = np.sort(starts)
+        for i in range(0, n - needed + 1):
+            if sorted_starts[i + needed - 1] - sorted_starts[i] < 0.25:
+                collapsed = True
+                break
+        if not collapsed:
+            return words
+
+        # Calcola span vocale attivo nel chunk WAV
+        active_start = 0.0
+        active_end = max(1.0, len(words) * 0.35)
+        p = Path(wav_path)
+        if p.exists():
+            try:
+                sig, sr = sf.read(str(p), dtype="float32", always_2d=True)
+                mono = sig.mean(axis=1) if sig.shape[1] > 1 else sig[:, 0]
+                dur = len(mono) / max(sr, 1)
+                if dur > 0.25:
+                    win = max(1, int(sr * 0.25))
+                    n_wins = len(mono) // win
+                    if n_wins >= 2:
+                        frame_rms = np.sqrt(
+                            np.mean(mono[: n_wins * win].reshape(n_wins, win) ** 2, axis=1)
+                        )
+                        peak_rms = float(np.max(frame_rms))
+                        if peak_rms > 1e-5:
+                            active_idx = np.where(frame_rms >= 0.15 * peak_rms)[0]
+                            if len(active_idx) > 0:
+                                active_start = float(active_idx[0]) * 0.25
+                                active_end = min(dur, float(active_idx[-1] + 1) * 0.25)
+                    if active_end - active_start < 0.5:
+                        active_start = 0.0
+                        active_end = dur
+            except Exception:
+                pass
+
+        span = max(0.5, active_end - active_start)
+        weights = [max(1, len(w.text)) for w in words]
+        total_w = float(sum(weights))
+        cursor = time_offset + active_start
+        fixed: list[WordEvent] = []
+        for w, wt in zip(words, weights):
+            w_dur = span * (wt / total_w)
+            w_start = round(cursor, 4)
+            w_end = round(max(w_start + 0.05, cursor + w_dur * 0.92), 4)
+            fixed.append(
+                WordEvent(
+                    start_time=w_start,
+                    end_time=w_end,
+                    text=w.text,
+                    probability=w.probability,
+                )
+            )
+            cursor += w_dur
+
+        logger.warning(
+            "Qwen3-ForcedAligner timestamp collapse rilevato (%d parole): "
+            "ridistribuiti lungo lo span vocale attivo [%.2fs – %.2fs].",
+            len(words),
+            time_offset + active_start,
+            time_offset + active_end,
+        )
+        return fixed
 
     def clear_model(self) -> None:
         if self._asr_model is not None:
