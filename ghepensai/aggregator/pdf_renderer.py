@@ -152,14 +152,19 @@ class PDFRenderer:
                 clean_text = _pdf_safe(line.clean_line_text)
                 # Controllo se è un blocco puramente strumentale/annotazione
                 if clean_text.startswith("["):
+                    # Se ci sono accordi sopra lo strumentale (es. assoli o code strumentali),
+                    # vai a capo ogni 8 accordi per non tagliarli mai fuori pagina
+                    if line.chords_above:
+                        pdf.set_font("Courier", "B", font_size)
+                        pdf.set_text_color(180, 20, 20)
+                        chords_per_row = 8
+                        for c_idx in range(0, len(line.chords_above), chords_per_row):
+                            chunk = line.chords_above[c_idx : c_idx + chords_per_row]
+                            chord_row = _pdf_safe("   ".join(chunk))
+                            pdf.cell(0, line_height, chord_row, new_x="LMARGIN", new_y="NEXT")
+
                     pdf.set_font("Courier", "I", 10)
                     pdf.set_text_color(100, 100, 100)
-
-                    # Se ci sono accordi sopra lo strumentale (es. assoli o code strumentali)
-                    if line.chords_above:
-                        chord_line = _pdf_safe(line.render_chord_line())
-                        pdf.cell(0, line_height, chord_line, new_x="LMARGIN", new_y="NEXT")
-
                     pdf.cell(0, line_height, clean_text, new_x="LMARGIN", new_y="NEXT")
                     pdf.set_font("Courier", "", font_size)
                     pdf.set_text_color(0, 0, 0)
@@ -196,5 +201,9 @@ class PDFRenderer:
         for line in section.lines:
             height += line_height + spacing_after_line
             if line.chords_above:
-                height += line_height
+                if line.clean_line_text.startswith("["):
+                    n_rows = max(1, (len(line.chords_above) + 7) // 8)
+                    height += line_height * n_rows
+                else:
+                    height += line_height
         return height

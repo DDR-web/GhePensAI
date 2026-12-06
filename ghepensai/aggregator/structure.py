@@ -872,6 +872,20 @@ class StructureDetector:
                         merged[-1].end_time = max(merged[-1].end_time, sec.end_time)
                         idx += 1
                         continue
+                    # Eco finale di 1-2 parole del Ritornello (es. "Californication." prima di [Assolo])
+                    if (
+                        merged
+                        and merged[-1].label == "Ritornello"
+                        and (sec.start_time - merged[-1].end_time) < 6.5
+                    ):
+                        import re as _re
+                        orphan_toks = _re.findall(r"[a-zàèéìòùü]{3,}", sec.lines[0].clean_line_text.lower())
+                        prev_text_low = " ".join(l.clean_line_text.lower() for l in merged[-1].lines)
+                        if orphan_toks and all(tok in prev_text_low for tok in orphan_toks):
+                            merged[-1].lines.extend(sec.lines)
+                            merged[-1].end_time = max(merged[-1].end_time, sec.end_time)
+                            idx += 1
+                            continue
                     # Altrimenti nella sezione cantata successiva se gap < 1.5s
                     if (
                         idx + 1 < len(sections)

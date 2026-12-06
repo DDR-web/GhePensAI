@@ -20,12 +20,14 @@ import {
   Trash2,
   Upload,
   Volume2,
+  VolumeX,
   Wand2,
   Waves,
   Wind,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useMultiTrackMixer } from '../lib/useMultiTrackMixer';
+import { usePlayerShortcuts } from '../lib/usePlayerShortcuts';
 import type {
   JobStatus,
   MixerAudioFormat,
@@ -246,9 +248,53 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const lastMasterVolRef = useRef<number>(0.92);
 
   // Real-time 6-track WebAudio Engine
   const player = useMultiTrackMixer(activeSession, mixerState, bypassCompare);
+
+  const handleMixerVolumeChange = useCallback(
+    (v: number) => {
+      const clamped = Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+      if (clamped > 0.001) lastMasterVolRef.current = clamped;
+      player.setMasterVolume(clamped);
+    },
+    [player]
+  );
+
+  const handleMixerVolumeBy = useCallback(
+    (delta: number) => {
+      const next = Math.round(Math.max(0, Math.min(1, player.masterVolume + delta)) * 100) / 100;
+      if (next > 0.001) lastMasterVolRef.current = next;
+      player.setMasterVolume(next);
+    },
+    [player]
+  );
+
+  const handleMixerToggleMute = useCallback(() => {
+    if (player.masterVolume <= 0.001) {
+      player.setMasterVolume(lastMasterVolRef.current > 0.001 ? lastMasterVolRef.current : 0.85);
+    } else {
+      lastMasterVolRef.current = player.masterVolume;
+      player.setMasterVolume(0);
+    }
+  }, [player]);
+
+  const handleMixerSeekBy = useCallback(
+    (deltaSec: number) => {
+      player.seek(player.currentTime + deltaSec);
+    },
+    [player]
+  );
+
+  usePlayerShortcuts({
+    enabled: Boolean(activeSession),
+    isReady: player.isReady,
+    onTogglePlay: player.togglePlay,
+    onToggleMute: handleMixerToggleMute,
+    onSeekBy: handleMixerSeekBy,
+    onVolumeBy: handleMixerVolumeBy,
+  });
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -1564,7 +1610,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 disabled={!player.isReady}
                 onClick={player.togglePlay}
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFD300] text-black shadow-lg transition hover:bg-[#FFE344] disabled:opacity-40"
-                title="Riproduci / Pausa mix real-time"
+                title="Riproduci / Pausa mix real-time (Spazio / K)"
               >
                 {player.isPlaying ? (
                   <Pause className="h-5 w-5 fill-black" />
@@ -1608,19 +1654,41 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 {bypassCompare ? 'A/B: Originale' : 'A/B: Mix AI'}
               </button>
 
-              {/* Master volume */}
-              <div className="flex items-center gap-2">
-                <Volume2 className="h-4 w-4 text-zinc-400" />
+              {/* Master volume & Mute (M · ↑/↓ ±5%) */}
+              <div
+                className="flex items-center gap-1.5"
+                title="Scorciatoie: Spazio/K Play-Pausa · M Muto · ←/→ ±5s · ↑/↓ ±5% Volume"
+              >
+                <button
+                  onClick={handleMixerToggleMute}
+                  className={`rounded p-1 transition ${
+                    player.masterVolume <= 0.001
+                      ? 'text-red-400 hover:bg-red-950/50'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                  title={player.masterVolume <= 0.001 ? 'Riattiva audio (M)' : 'Muta (M)'}
+                >
+                  {player.masterVolume <= 0.001 ? (
+                    <VolumeX className="h-4 w-4" />
+                  ) : (
+                    <Volume2 className="h-4 w-4" />
+                  )}
+                </button>
                 <input
                   type="range"
                   min={0}
-                  max={1.2}
+                  max={1}
                   step={0.05}
-                  value={player.masterVolume}
-                  onChange={(e) => player.setMasterVolume(Number(e.target.value))}
+                  value={Math.min(1, player.masterVolume)}
+                  onChange={(e) => handleMixerVolumeChange(Number(e.target.value))}
                   className="w-20 accent-[#FFD300]"
-                  title="Volume ascolto cuffie/casse"
+                  title="Volume ascolto cuffie/casse (↑/↓ ±5%)"
                 />
+                <span className="w-8 text-right font-mono text-[10px] text-zinc-400">
+                  {player.masterVolume <= 0.001
+                    ? 'MUTO'
+                    : `${Math.round(Math.min(1, player.masterVolume) * 100)}%`}
+                </span>
               </div>
             </div>
           </div>

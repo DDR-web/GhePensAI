@@ -161,15 +161,26 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
               pos: ln.chord_positions[idx] ?? 0,
             }));
         if (details.length) {
-          let buf = ' '.repeat(Math.max(cleanText.length + 16, 80)).split('');
-          let minNext = 0;
-          for (const d of details) {
-            const p = Math.max(minNext, d.pos);
-            while (buf.length < p + d.label.length + 2) buf.push(' ');
-            for (let k = 0; k < d.label.length; k++) buf[p + k] = d.label[k];
-            minNext = p + d.label.length + 1;
+          if (cleanText.startsWith('[') && details.length > 8) {
+            for (let cIdx = 0; cIdx < details.length; cIdx += 8) {
+              out.push(
+                details
+                  .slice(cIdx, cIdx + 8)
+                  .map((d) => d.label)
+                  .join('   ')
+              );
+            }
+          } else {
+            let buf = ' '.repeat(Math.max(cleanText.length + 16, 80)).split('');
+            let minNext = 0;
+            for (const d of details) {
+              const p = Math.max(minNext, d.pos);
+              while (buf.length < p + d.label.length + 2) buf.push(' ');
+              for (let k = 0; k < d.label.length; k++) buf[p + k] = d.label[k];
+              minNext = p + d.label.length + 1;
+            }
+            out.push(buf.join('').trimEnd());
           }
-          out.push(buf.join('').trimEnd());
         }
         out.push(cleanText);
         out.push('');
@@ -232,37 +243,62 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             : 'hover:bg-zinc-800/35'
         }`}
       >
-        {/* Riga Accordi (posizionamento esatto in `ch` sopra la sillaba) */}
-        {placed.length > 0 && (
-          <div
-            className="font-sheet relative mb-0.5 select-none"
-            style={{
-              fontSize: `${fontSize}px`,
-              height: `${Math.round(fontSize * 1.65)}px`,
-              minWidth: `${minRowCh}ch`,
-            }}
-          >
-            {placed.map(({ cd, displayLabel, enLabel, col, isChordActive }) => (
-              <button
-                key={cd.id}
-                onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
-                onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
-                onMouseLeave={() => setHoveredChord(null)}
-                style={{ left: `${col}ch` }}
-                className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
-                  isChordActive
-                    ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
-                    : lightMode
-                    ? 'text-red-700 hover:bg-red-100'
-                    : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
-                }`}
-                title="Clicca per scegliere tra Top-3 IA o spostare sulla sillaba"
-              >
-                {displayLabel}
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Riga Accordi: wrap automatico su strumentali lunghi, posizionamento esatto `ch` sulle sillabe cantate */}
+        {placed.length > 0 &&
+          (isInstrumental ? (
+            <div
+              className="font-sheet mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 select-none"
+              style={{ fontSize: `${fontSize}px` }}
+            >
+              {placed.map(({ cd, displayLabel, enLabel, isChordActive }) => (
+                <button
+                  key={cd.id}
+                  onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
+                  onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
+                  onMouseLeave={() => setHoveredChord(null)}
+                  className={`rounded px-1.5 py-0.5 font-bold leading-none transition ${
+                    isChordActive
+                      ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
+                      : lightMode
+                      ? 'text-red-700 hover:bg-red-100'
+                      : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
+                  }`}
+                  title="Clicca per scegliere tra Top-3 IA"
+                >
+                  {displayLabel}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div
+              className="font-sheet relative mb-0.5 select-none"
+              style={{
+                fontSize: `${fontSize}px`,
+                height: `${Math.round(fontSize * 1.65)}px`,
+                minWidth: `${minRowCh}ch`,
+              }}
+            >
+              {placed.map(({ cd, displayLabel, enLabel, col, isChordActive }) => (
+                <button
+                  key={cd.id}
+                  onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
+                  onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
+                  onMouseLeave={() => setHoveredChord(null)}
+                  style={{ left: `${col}ch` }}
+                  className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
+                    isChordActive
+                      ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
+                      : lightMode
+                      ? 'text-red-700 hover:bg-red-100'
+                      : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
+                  }`}
+                  title="Clicca per scegliere tra Top-3 IA o spostare sulla sillaba"
+                >
+                  {displayLabel}
+                </button>
+              ))}
+            </div>
+          ))}
 
         {/* Riga Testo (parole cliccabili per seek istantaneo) */}
         <div

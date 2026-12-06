@@ -572,7 +572,7 @@ class WhisperTranscriber:
     @staticmethod
     def _filter_hallucination_loops(
         words: list[WordEvent],
-        max_consecutive_repeats: int = 3,
+        max_consecutive_repeats: int = 6,
     ) -> tuple[list[WordEvent], int]:
         """
         Rileva e rimuove i loop di allucinazione tipici di Whisper durante gli
@@ -608,8 +608,8 @@ class WhisperTranscriber:
                     else:
                         break
                 if reps > max_consecutive_repeats:
-                    # Conserva solo le prime 2 occorrenze legittime e scarta il loop allucinato
-                    keep_count = min(2, max_consecutive_repeats) * k
+                    # Conserva fino a 4 occorrenze legittime (o max_consecutive_repeats se minore)
+                    keep_count = min(4, max_consecutive_repeats) * k
                     kept.extend(words[i : i + keep_count])
                     removed += (reps * k) - keep_count
                     i = pos

@@ -299,13 +299,21 @@ class NeuralBTCChordRecognizer:
         beats_arr = np.asarray(beat_times, dtype=np.float64) if beat_times is not None and len(beat_times) > 0 else None
         downbeats_arr = np.asarray(downbeat_times, dtype=np.float64) if downbeat_times is not None and len(downbeat_times) > 0 else None
 
-        log_probs = np.log(np.clip(frame_probs, 1e-7, 1.0))
-        path = self._beat_viterbi(
-            log_probs=log_probs,
-            frame_times=frame_times,
-            beat_times=beats_arr,
-            downbeat_times=downbeats_arr,
-        )
+        if beats_arr is not None and len(beats_arr) >= 8:
+            path = self._beat_sync_viterbi(
+                frame_probs=frame_probs,
+                frame_times=frame_times,
+                beat_times=beats_arr,
+                downbeat_times=downbeats_arr,
+            )
+        else:
+            log_probs = np.log(np.clip(frame_probs, 1e-7, 1.0))
+            path = self._beat_viterbi(
+                log_probs=log_probs,
+                frame_times=frame_times,
+                beat_times=beats_arr,
+                downbeat_times=downbeats_arr,
+            )
 
         # Run-length encoding con estrazione Top-3 candidati neurali per segmento
         hop_sec = float(frame_times[1] - frame_times[0]) if n_frames > 1 else _BTC_FRAME_SEC
@@ -352,8 +360,8 @@ class NeuralBTCChordRecognizer:
                     )
                 start_idx = i
 
-        # Pulizia micro-accordi di passaggio (< 0.55s con bassa confidenza < 0.58)
-        events = self._smooth_transient_chords(events)
+        # Pulizia micro-accordi di passaggio + code arpeggio (passing notes su battiti deboli)
+        events = self._smooth_transient_chords(events, downbeat_times=downbeats_arr)
 
         # Merge di eventi contigui identici (es. dopo semplificazione vocab_mode)
         events = self._merge_adjacent(events)
@@ -375,6 +383,84 @@ class NeuralBTCChordRecognizer:
             beat_times=[round(float(t), 3) for t in beats_arr] if beats_arr is not None else [],
             downbeat_times=[round(float(t), 3) for t in downbeats_arr] if downbeats_arr is not None else [],
         )
+
+    @staticmethod
+    def _beat_sync_viterbi(
+        frame_probs: np.ndarray,
+        frame_times: np.ndarray,
+        beat_times: np.ndarray,
+        downbeat_times: Optional[np.ndarray],
+    ) -> np.ndarray:
+        """
+        Decodifica Viterbi Beat-Synchronous (SOTA per chitarre arpeggiate):
+        aggrega le probabilità neurali BTC per intervallo di beat e applica
+        penalità di transizione gerarchiche (Downbeat 0.85 < Mezza battuta 2.1 < Battiti deboli 4.5).
+        """
+        n_frames, n_states = frame_probs.shape
+        hop_sec = float(frame_times[1] - frame_times[0]) if n_frames > 1 else _BTC_FRAME_SEC
+        total_end = float(frame_times[-1]) + hop_sec
+
+        edges_list = [0.0] + [
+            float(b) for b in beat_times if 0.05 < float(b) < total_end - 0.05
+        ] + [total_end]
+        edges = np.asarray(edges_list, dtype=np.float64)
+        n_beats = len(edges) - 1
+        if n_beats < 2:
+            log_probs = np.log(np.clip(frame_probs, 1e-7, 1.0))
+            return NeuralBTCChordRecognizer._beat_viterbi(
+                log_probs, frame_times, beat_times, downbeat_times
+            )
+
+        beat_probs = np.zeros((n_beats, n_states), dtype=np.float64)
+        for b_idx in range(n_beats):
+            i0 = int(np.searchsorted(frame_times, edges[b_idx]))
+            i1 = int(np.searchsorted(frame_times, edges[b_idx + 1]))
+            if i1 <= i0:
+                i1 = min(n_frames, i0 + 1)
+            if i0 < n_frames:
+                beat_probs[b_idx] = frame_probs[i0:i1].mean(axis=0)
+            else:
+                beat_probs[b_idx] = frame_probs[-1]
+
+        beat_logp = np.log(np.clip(beat_probs, 1e-6, 1.0))
+
+        db = (
+            np.asarray(downbeat_times, dtype=np.float64)
+            if downbeat_times is not None and len(downbeat_times) > 0
+            else np.array([], dtype=np.float64)
+        )
+        half_bars = 0.5 * (db[:-1] + db[1:]) if len(db) >= 2 else np.array([], dtype=np.float64)
+
+        beat_pen = np.full(n_beats, 4.5, dtype=np.float64)
+        for b_idx in range(n_beats):
+            t_b = edges[b_idx]
+            if len(db) > 0 and float(np.min(np.abs(db - t_b))) <= 0.14:
+                beat_pen[b_idx] = 0.85
+            elif len(half_bars) > 0 and float(np.min(np.abs(half_bars - t_b))) <= 0.16:
+                beat_pen[b_idx] = 2.1
+
+        bp = np.zeros((n_beats, n_states), dtype=np.int32)
+        dp = beat_logp[0].copy()
+        for t in range(1, n_beats):
+            best_prev = int(np.argmax(dp))
+            sv = dp[best_prev] - beat_pen[t]
+            sw = dp < sv
+            bp[t] = np.where(sw, best_prev, np.arange(n_states))
+            dp = beat_logp[t] + np.where(sw, sv, dp)
+
+        b_path = np.zeros(n_beats, dtype=np.int32)
+        b_path[-1] = int(np.argmax(dp))
+        for t in range(n_beats - 1, 0, -1):
+            b_path[t - 1] = bp[t, b_path[t]]
+
+        # Espandi b_path sui frame originali
+        path = np.zeros(n_frames, dtype=np.int32)
+        for b_idx in range(n_beats):
+            i0 = int(np.searchsorted(frame_times, edges[b_idx]))
+            i1 = int(np.searchsorted(frame_times, edges[b_idx + 1])) if b_idx < n_beats - 1 else n_frames
+            if i0 < n_frames:
+                path[i0:min(n_frames, max(i0 + 1, i1))] = b_path[b_idx]
+        return path
 
     @staticmethod
     def _beat_viterbi(
@@ -495,45 +581,92 @@ class NeuralBTCChordRecognizer:
         events: list[ChordEvent],
         max_transient_dur: float = 0.55,
         min_keep_conf: float = 0.58,
+        downbeat_times: Optional[np.ndarray | list[float]] = None,
     ) -> list[ChordEvent]:
         """
-        Assorbe micro-accordi di passaggio spuri (< 0.55s e bassa confidenza < 0.58)
-        nel vicino più forte (es. un breve `D` da 0.5s in mezzo a un `Dm` tenuto),
-        preservando tutti i veri cambi di accordo veloci ad alta confidenza.
+        Pulizia post-Viterbi a due stadi:
+          1. Assorbe micro-accordi spuri (< 0.55s e bassa confidenza < 0.58) nel vicino più forte.
+          2. Arpeggio Passing-Note Tail Absorber: se un accordo breve (<= 1.45s, conf < 0.58)
+             NON inizia sul downbeat, segue un accordo da downbeat molto più sicuro
+             (prev.conf >= ev.conf + 0.22) ed è la relativa minore/maggiore o stessa tonica
+             (es. nota di passaggio D sull'arpeggio di F -> Dm/Dm7/D), lo riassorbe nell'accordo
+             principale preservando i veri cambi di mezza battuta (es. C->G->F->Dm ad alta conf).
         """
-        if len(events) < 3:
+        if len(events) < 2:
             return events
 
         cleaned: list[ChordEvent] = list(events)
-        idx = 0
-        while idx < len(cleaned):
-            ev = cleaned[idx]
-            dur = ev.end_time - ev.start_time
-            if dur < max_transient_dur and ev.confidence < min_keep_conf and len(cleaned) >= 2:
-                prev_ev = cleaned[idx - 1] if idx > 0 else None
-                next_ev = cleaned[idx + 1] if idx + 1 < len(cleaned) else None
+        if len(cleaned) >= 3:
+            idx = 0
+            while idx < len(cleaned):
+                ev = cleaned[idx]
+                dur = ev.end_time - ev.start_time
+                if dur < max_transient_dur and ev.confidence < min_keep_conf and len(cleaned) >= 2:
+                    prev_ev = cleaned[idx - 1] if idx > 0 else None
+                    next_ev = cleaned[idx + 1] if idx + 1 < len(cleaned) else None
 
-                # Preferisci il vicino con la stessa etichetta dell'altro lato o confidenza maggiore
-                if prev_ev is not None and next_ev is not None:
-                    if prev_ev.chord_label == next_ev.chord_label or prev_ev.confidence >= next_ev.confidence:
-                        cleaned[idx - 1] = ChordEvent(
-                            start_time=prev_ev.start_time,
-                            end_time=ev.end_time,
-                            chord_label=prev_ev.chord_label,
-                            confidence=prev_ev.confidence,
-                            candidates=prev_ev.candidates,
-                        )
-                    else:
-                        cleaned[idx + 1] = ChordEvent(
-                            start_time=ev.start_time,
-                            end_time=next_ev.end_time,
-                            chord_label=next_ev.chord_label,
-                            confidence=next_ev.confidence,
-                            candidates=next_ev.candidates,
-                        )
+                    if prev_ev is not None and next_ev is not None:
+                        if prev_ev.chord_label == next_ev.chord_label or prev_ev.confidence >= next_ev.confidence:
+                            cleaned[idx - 1] = ChordEvent(
+                                start_time=prev_ev.start_time,
+                                end_time=ev.end_time,
+                                chord_label=prev_ev.chord_label,
+                                confidence=prev_ev.confidence,
+                                candidates=prev_ev.candidates,
+                            )
+                        else:
+                            cleaned[idx + 1] = ChordEvent(
+                                start_time=ev.start_time,
+                                end_time=next_ev.end_time,
+                                chord_label=next_ev.chord_label,
+                                confidence=next_ev.confidence,
+                                candidates=next_ev.candidates,
+                            )
+                        cleaned.pop(idx)
+                        continue
+                idx += 1
+
+        # Stadio 2: Arpeggio Passing-Note Tail Absorber
+        if downbeat_times is not None and len(downbeat_times) > 0 and len(cleaned) >= 2:
+            db_arr = np.asarray(downbeat_times, dtype=np.float64)
+
+            def _root_pc(lbl: str) -> Optional[int]:
+                base = lbl.split("/")[0]
+                root = base[:2] if len(base) >= 2 and base[1] in ("#", "b") else base[:1]
+                return _ROOT_TO_PC.get(root)
+
+            idx = 1
+            while idx < len(cleaned):
+                ev = cleaned[idx]
+                prev_ev = cleaned[idx - 1]
+                dur = ev.end_time - ev.start_time
+                ev_db_dist = float(np.min(np.abs(db_arr - ev.start_time)))
+                prev_db_dist = float(np.min(np.abs(db_arr - prev_ev.start_time)))
+                prev_pc = _root_pc(prev_ev.chord_label)
+                ev_pc = _root_pc(ev.chord_label)
+
+                is_arpeggio_tail = (
+                    dur <= 1.45
+                    and ev.confidence < min_keep_conf
+                    and ev_db_dist > 0.22
+                    and prev_db_dist <= 0.22
+                    and prev_ev.confidence >= ev.confidence + 0.22
+                    and prev_pc is not None
+                    and ev_pc is not None
+                    and ((prev_pc - ev_pc) % 12) in {0, 3, 9}
+                )
+                if is_arpeggio_tail:
+                    cleaned[idx - 1] = ChordEvent(
+                        start_time=prev_ev.start_time,
+                        end_time=ev.end_time,
+                        chord_label=prev_ev.chord_label,
+                        confidence=prev_ev.confidence,
+                        candidates=prev_ev.candidates,
+                    )
                     cleaned.pop(idx)
                     continue
-            idx += 1
+                idx += 1
+
         return cleaned
 
     @staticmethod

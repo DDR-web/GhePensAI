@@ -17,7 +17,7 @@ load_dotenv()
 # Evita rallentamenti Xet su Linux quando si scaricano i modelli da HuggingFace Hub
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-VERSION = "v0.6.0-beta"
+VERSION = "v0.6.1-beta"
 APP_NAME = "GhePensAI Studio"
 
 # ---------------------------------------------------------------------------

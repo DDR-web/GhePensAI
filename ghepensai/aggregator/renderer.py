@@ -273,9 +273,13 @@ class MarkdownRenderer:
 
         # ── Riga accordi ──────────────────────────────────────────────────
         if self.cfg.show_chord_lines:
-            chord_line = aligned_line.render_chord_line()
-            if chord_line or self.cfg.empty_chord_rows:
-                result.append(chord_line)
+            if aligned_line.clean_line_text.startswith("[") and len(aligned_line.chords_above) > 8:
+                for c_idx in range(0, len(aligned_line.chords_above), 8):
+                    result.append("   ".join(aligned_line.chords_above[c_idx : c_idx + 8]))
+            else:
+                chord_line = aligned_line.render_chord_line()
+                if chord_line or self.cfg.empty_chord_rows:
+                    result.append(chord_line)
 
         # ── Riga testo ────────────────────────────────────────────────────
         result.append(aligned_line.clean_line_text)

@@ -586,3 +586,80 @@ class TestStudioFastAPI:
         assert fixed[0].start_time >= 101.5
         assert fixed[-1].end_time <= 108.5
         assert fixed[-1].end_time - fixed[0].start_time >= 4.5
+
+    def test_arpeggio_tail_absorber_and_beat_sync_viterbi(self):
+        from ghepensai.chord_detector.neural_btc import NeuralBTCChordRecognizer
+
+        # Downbeats every 2.5s (0.0, 2.5, 5.0, 7.5, 10.0)
+        downbeats = np.array([0.0, 2.5, 5.0, 7.5, 10.0], dtype=np.float64)
+        events = [
+            ChordEvent(start_time=0.0, end_time=2.5, chord_label="Am", confidence=0.90),
+            # Arpeggio bar: F on downbeat (0.95) + weak passing-note Dm tail (0.42)
+            ChordEvent(start_time=2.5, end_time=3.75, chord_label="F", confidence=0.95),
+            ChordEvent(start_time=3.75, end_time=5.0, chord_label="Dm", confidence=0.42),
+            # Real half-bar turnaround: F (0.94) -> Dm (0.90) must be preserved!
+            ChordEvent(start_time=5.0, end_time=6.25, chord_label="F", confidence=0.94),
+            ChordEvent(start_time=6.25, end_time=7.5, chord_label="Dm", confidence=0.90),
+        ]
+        cleaned = NeuralBTCChordRecognizer._smooth_transient_chords(events, downbeat_times=downbeats)
+        labels = [e.chord_label for e in cleaned]
+        # Fake arpeggio Dm at 3.75s absorbed into F (2.5-5.0s), real Dm at 6.25s preserved!
+        assert labels == ["Am", "F", "F", "Dm"]
+        assert cleaned[1].end_time == 5.0
+
+    def test_outro_4x_repetitions_preserved_while_10x_loop_trimmed(self):
+        from ghepensai.transcriber.whisper_adapter import WhisperTranscriber
+
+        # 4x legitimate outro repetitions ("Dream of Californication" x4) -> keep ALL 4!
+        words_4x: list[WordEvent] = []
+        t = 300.0
+        for _ in range(4):
+            for w in ("Dream", "of", "Californication"):
+                words_4x.append(WordEvent(start_time=t, end_time=t + 0.5, text=w, probability=0.92))
+                t += 0.7
+            t += 2.0
+        kept4, rem4 = WhisperTranscriber._filter_hallucination_loops(words_4x)
+        assert rem4 == 0
+        assert len(kept4) == 12
+
+        # 10x extreme hallucination loop -> still trimmed!
+        words_10x: list[WordEvent] = []
+        t = 100.0
+        for _ in range(10):
+            for w in ("Dream", "of", "Californication"):
+                words_10x.append(WordEvent(start_time=t, end_time=t + 0.3, text=w, probability=0.80))
+                t += 0.35
+        kept10, rem10 = WhisperTranscriber._filter_hallucination_loops(words_10x)
+        assert rem10 > 0
+        assert len(kept10) == 12  # kept 4 repetitions (4 * 3 words)
+
+    def test_long_instrumental_chords_wrap_in_markdown_and_pdf(self, tmp_path: Path):
+        from ghepensai.aggregator.pdf_renderer import PDFRenderer
+        from ghepensai.aggregator.renderer import MarkdownRenderer
+
+        solo_chords = [
+            "F#m", "D", "F#m", "D", "Bm", "D", "A", "E",
+            "F#m", "D", "F#m", "D", "Bm", "D", "A", "E",
+            "F#m", "D",
+        ]
+        solo_line = AlignedLine(
+            line_text="[Assolo] __INSTRUMENTAL_ZONE__",
+            start_time=207.0,
+            end_time=258.0,
+            chords_above=solo_chords,
+            chord_positions=[i * 4 for i in range(len(solo_chords))],
+        )
+        sheet = SongSheet(
+            title="Solo Wrap Test",
+            bpm=96.0,
+            estimated_key="F#m",
+            duration_seconds=260.0,
+            sections=[SongSection(label="Assolo", start_time=207.0, end_time=258.0, lines=[solo_line])],
+        )
+        md = MarkdownRenderer().render(sheet)
+        chord_rows = [ln for ln in md.splitlines() if ln.startswith("F#m")]
+        assert len(chord_rows) == 3, f"Expected 3 wrapped chord rows (8+8+2), got {chord_rows}"
+
+        pdf_out = tmp_path / "solo_wrap.pdf"
+        PDFRenderer().render(sheet, pdf_out)
+        assert pdf_out.exists() and pdf_out.read_bytes().startswith(b"%PDF")

@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { api } from './lib/api';
+import { usePlayerShortcuts } from './lib/usePlayerShortcuts';
 import type {
   AsrEngine,
   AudioStemSource,
@@ -99,6 +100,7 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [volume, setVolume] = useState(0.95);
+  const lastVolumeRef = useRef(0.95);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -168,21 +170,69 @@ export default function App() {
     }, 60);
   };
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = useCallback(() => {
     const el = audioRef.current;
     if (!el || !activeProject) return;
-    if (isPlaying) {
-      el.pause();
-    } else {
+    if (el.paused) {
       el.play().catch(() => {});
+    } else {
+      el.pause();
     }
-  };
+  }, [activeProject]);
 
-  const handleSeek = (t: number) => {
+  const handleSeek = useCallback((t: number) => {
     const el = audioRef.current;
-    if (el) el.currentTime = t;
-    setCurrentTime(t);
-  };
+    const maxDur = el?.duration || duration || activeProject?.separated_tracks.duration_seconds || 0;
+    const clamped = Math.max(0, Math.min(t, maxDur > 0 ? maxDur : t));
+    if (el) el.currentTime = clamped;
+    setCurrentTime(clamped);
+  }, [duration, activeProject]);
+
+  const handleSeekBy = useCallback(
+    (deltaSec: number) => {
+      const el = audioRef.current;
+      const base = el ? el.currentTime : currentTime;
+      handleSeek(base + deltaSec);
+    },
+    [currentTime, handleSeek]
+  );
+
+  const handleVolumeChange = useCallback((nextVol: number) => {
+    const clamped = Math.round(Math.max(0, Math.min(1, nextVol)) * 100) / 100;
+    if (clamped > 0.001) lastVolumeRef.current = clamped;
+    setVolume(clamped);
+  }, []);
+
+  const handleVolumeBy = useCallback((delta: number) => {
+    setVolume((prev) => {
+      const clamped = Math.round(Math.max(0, Math.min(1, prev + delta)) * 100) / 100;
+      if (clamped > 0.001) lastVolumeRef.current = clamped;
+      return clamped;
+    });
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    setVolume((prev) => {
+      if (prev <= 0.001) {
+        return lastVolumeRef.current > 0.001 ? lastVolumeRef.current : 0.85;
+      }
+      lastVolumeRef.current = prev;
+      return 0;
+    });
+  }, []);
+
+  usePlayerShortcuts({
+    enabled:
+      activeTab === 'songbook' &&
+      !showModelManager &&
+      !showSetlistModal &&
+      !showLyricsModal,
+    isReady: Boolean(activeProject),
+    onTogglePlay: handleTogglePlay,
+    onToggleMute: handleToggleMute,
+    onSeekBy: handleSeekBy,
+    onVolumeBy: handleVolumeBy,
+  });
 
   const handleSeekAndPlay = (t: number) => {
     const el = audioRef.current;
@@ -280,7 +330,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <span className="text-base font-black tracking-tight text-white">GhePensAI Studio</span>
               <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300]">
-                {sysInfo?.version || 'v0.6.0-beta'}
+                {sysInfo?.version || 'v0.6.1-beta'}
               </span>
             </div>
             <p className="text-[11px] text-zinc-400">
@@ -704,7 +754,8 @@ export default function App() {
                     onTogglePlay={handleTogglePlay}
                     onSeek={handleSeek}
                     onRateChange={setPlaybackRate}
-                    onVolumeChange={setVolume}
+                    onVolumeChange={handleVolumeChange}
+                    onToggleMute={handleToggleMute}
                     onStemChange={handleStemChange}
                   />
                 </>

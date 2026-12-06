@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mic, Music, Pause, Play, Radio, Volume2 } from 'lucide-react';
+import { Mic, Music, Pause, Play, Radio, Volume2, VolumeX } from 'lucide-react';
 import type { AudioStemSource, SongSection } from '../types';
 import { formatTimeMMSS } from '../lib/musicTheory';
 
@@ -15,6 +15,7 @@ interface AudioPlayerBarProps {
   onSeek: (timeSec: number) => void;
   onRateChange: (rate: number) => void;
   onVolumeChange: (vol: number) => void;
+  onToggleMute: () => void;
   onStemChange: (stem: AudioStemSource) => void;
 }
 
@@ -30,9 +31,11 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   onSeek,
   onRateChange,
   onVolumeChange,
+  onToggleMute,
   onStemChange,
 }) => {
   const safeDur = Math.max(duration, 1);
+  const isMuted = volume <= 0.001;
 
   return (
     <div className="border-t border-zinc-800 bg-[#161616] px-4 py-2.5 shadow-xl">
@@ -41,7 +44,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         <button
           onClick={onTogglePlay}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFD300] text-black shadow-md transition hover:scale-105 hover:bg-[#FFE344]"
-          title={isPlaying ? 'Pausa (Spazio)' : 'Riproduci (Spazio)'}
+          title={isPlaying ? 'Pausa (Spazio / K)' : 'Riproduci (Spazio / K)'}
         >
           {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="ml-0.5 h-5 w-5 fill-current" />}
         </button>
@@ -113,18 +116,32 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           ))}
         </div>
 
-        {/* Volume */}
-        <div className="hidden items-center gap-1.5 md:flex">
-          <Volume2 className="h-4 w-4 text-zinc-400" />
+        {/* Volume & Mute (M · ↑/↓ ±5%) */}
+        <div
+          className="hidden items-center gap-1.5 md:flex"
+          title="Scorciatoie: Spazio/K Play-Pausa · M Muto · ←/→ ±5s · ↑/↓ ±5% Volume"
+        >
+          <button
+            onClick={onToggleMute}
+            className={`rounded p-1 transition ${
+              isMuted ? 'text-red-400 hover:bg-red-950/50' : 'text-zinc-400 hover:text-white'
+            }`}
+            title={isMuted ? 'Riattiva audio (M)' : 'Muta (M)'}
+          >
+            {isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
           <input
             type="range"
             min={0}
             max={1}
-            step={0.02}
+            step={0.05}
             value={volume}
             onChange={(e) => onVolumeChange(Number(e.target.value))}
             className="h-1.5 w-20 cursor-pointer appearance-none rounded-full bg-zinc-700 accent-[#FFD300]"
           />
+          <span className="w-8 text-right font-mono text-[10px] text-zinc-400">
+            {isMuted ? 'MUTO' : `${Math.round(volume * 100)}%`}
+          </span>
         </div>
       </div>
     </div>
