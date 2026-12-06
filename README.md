@@ -37,33 +37,34 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 
 | Ordine UI | Modulo | Stato | Versione |
 | :---: | :--- | :---: | :---: |
-| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, AI De-Reverb, 3 macro-manopole Pedalboard zero-DAW, export -14 LUFS & invio al Canzoniere*) | **Attiva (Beta)** | `v0.6.0-beta` |
-| **Step 2** | **Canzoniere AI** (*Testo multilingua + Accordi neurali sulla sillaba esatta + Export PDF/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.0-beta` |
+| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.1-beta` |
+| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo + Neural BTC 170+ Beat-Sync arpeggi + Structure Engine v2 + Export PDF/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.1-beta` |
 | **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Chitarra, Basso, Piano, Batteria, Voce con player AlphaTab & `.gp5`/MusicXML*) | Pianificata | `v1.0.0` |
 
 ---
 
-## Funzionalità Attive (`v0.6.0-beta`)
+## Funzionalità Attive (`v0.6.1-beta`)
 
 | Categoria | Capacità |
 | --- | --- |
-| **Step 1 · Separatore 6-Stem & Mini-Mixer** | Isola **Voce**, **Chitarra**, **Basso**, **Batteria**, **Tastiere** e **Altro** con **BS-RoFormer SW** (GPU Studio) o `htdemucs_6s`, con console a 6 fader verticali, Pan stereo `L · C · R`, **Mute/Solo**, VU-meter e monitoraggio **WebAudio real-time** a latenza zero con switch **A/B Originale vs Mix**. |
-| **Step 1 · 3 Macro-Manopole & De-Reverb AI** | Nessuna DAW da imparare: regola **Corpo / Calore**, **Spinta / Presenza** e **Spazio / Ambiente** (motore C++ **Spotify Pedalboard**), applica 6 preset da sala prove, asciuga il rimbombo con **Mel-Band RoFormer De-Reverb** + Noise Gate automatico e invia il mix pulito al Canzoniere AI in un click. |
-| **Step 1 · Export Studio (-14 LUFS)** | Normalizzazione anti-clipping automatica `-14 LUFS` (`pyloudnorm` + true-peak limiter) per esportare **Mix Completo**, **Minus-One** (base senza lo strumento scelto) o **Stems ZIP** in **MP3**, **WAV** e **FLAC**. |
-| **Step 2 · Separazione Vocale & Accordi BTC** | Separazione 2-stem **Mel-Band RoFormer** (*Studio*) / **Kim_Vocal_2.onnx** (*Portable*), beat/downbeat via **Beat This!** e Transformer neurale **BTC** (170 accordi con candidati **Top-3** e bassi slash `C/E`). |
-| **Step 2 · ASR Cantato Multilingua** | **Qwen3-ASR-1.7B** (*Studio*) / **0.6B** (*Portable*) + **Qwen3-ForcedAligner-0.6B** con auto-rilevamento reale della lingua, chunking sui silenzi, vocal RMS gate adattivo e filtri anti-allucinazione. |
-| **Step 2 · Canzoniere Interattivo & Export** | Layout stile *Accordi e Spartiti* senza accordi duplicati sui cambi sezione, popover **Top-3 IA** e spostamento sillabico `◀` / `▶`, switch `C D E` ⇄ `Do Re Mi`, **Traspositore**, **Capotasto Intelligente**, diagrammi SVG Chitarra/Piano, player sincronizzato (`Mix / Voce / Base`), export **PDF / MD / ChordPro** e **Setlist PDF**. |
-| **Hardware Auto-Tier** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** e seleziona il tier ottimale (`STUDIO` ≥ 12 GB VRAM vs `PORTABLE`). |
+| **Step 1 · Separatore 6-Stem & Mini-Mixer** | Isola **Voce**, **Chitarra**, **Basso**, **Batteria**, **Tastiere** e **Altro** con **BS-RoFormer SW** (GPU Studio) o `htdemucs_6s`, console a 6 fader verticali, Pan stereo `L · C · R`, **Mute/Solo**, VU-meter, **download diretto del singolo strumento (`↓`)** e monitoraggio **WebAudio real-time** con switch **A/B Originale vs Mix**. |
+| **Step 1 · Noise Gate, 3 Riverberi & De-Reverb AI** | Nessuna DAW da imparare: **3 macro-manopole** (*Corpo/Calore*, *Spinta/Presenza*, *Spazio/Ambiente*), **3 riverberi distinti** (**Stanza**, **Sala**, **Chiesa**), **Noise Gate reale** (`AudioWorklet` + `Pedalboard` con LED live `GATE` e pulsante `Anti-Ronzio -38 dB`), **protezione anti-distorsione sul Basso** (filtro sub `32 Hz` + compressore ottico + limiter fino a `+12 dB`) e switch globale **AI De-Reverb ON/OFF** con `% eco rimosso`. |
+| **Step 1 · Export Studio (-14 LUFS)** | Normalizzazione anti-clipping automatica `-14 LUFS` (`pyloudnorm` + true-peak limiter) per esportare **Mix Completo**, **Singolo Strumento**, **Minus-One** (base senza lo strumento scelto) o **Stems ZIP** in **MP3**, **WAV** e **FLAC**, più invio diretto al Canzoniere AI in un click. |
+| **Step 2 · Separazione Vocale & Accordi BTC Beat-Sync** | Separazione 2-stem **Mel-Band RoFormer** (*Studio*, `overlap=4` GPU batch) / **Kim_Vocal_2.onnx** (*Portable*), beat/downbeat via **Beat This!** e **Neural BTC 170+** con decodifica **Beat-Synchronous Viterbi** e filtro passing-note per accordi stabili anche sulle chitarre arpeggiate (con **Top-3** e bassi slash `C/E`). |
+| **Step 2 · ASR Cantato & Structure Engine v2** | **Whisper Large-v3-Turbo** di default per la massima qualità/completezza sulle tracce vocali isolate (+ **Qwen3-ASR 1.7B** selezionabile in *Opzioni Avanzate* con Timestamp-Collapse Guard) e **Song Structure Engine v2** (Foote Checkerboard Novelty + strofe numerate cronologicamente `Strofa 1, 2, …`). |
+| **Step 2 · Canzoniere Interattivo, Scorciatoie & Zero-RAM** | Layout stile *Accordi e Spartiti* con **wrap automatico degli accordi su assoli/strumentali lunghi** (UI, PDF, MD), popover **Top-3 IA**, `C D E` ⇄ `Do Re Mi`, **Traspositore**, **Capotasto Intelligente**, diagrammi SVG Chitarra/Piano, **scorciatoie stile YouTube** (`Spazio`/`K`, `M`, `←`/`→` ±5s, `↑`/`↓` ±5% con HUD) e **spegnimento automatico via WebSocket** (o pulsante **Spegni**) che libera **100% RAM e VRAM** alla chiusura del browser. |
+| **Hardware Auto-Tier** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** e seleziona il tier ottimale (`STUDIO` ≥ 7.5 GB VRAM vs `PORTABLE`). |
 
 ---
 
 ## Performance Reali
 
-Test eseguiti in locale su **AMD Radeon RX 7800 XT (16 GB VRAM, ROCm)** + Ryzen 5 7600 (Tier `STUDIO`):
+Test eseguiti in locale su **AMD Radeon RX 7800 XT (16 GB VRAM, ROCm)** + Ryzen 5 7600 (Tier `STUDIO`, qualità massima `overlap=4`):
 
 | Tipo di Audio | Durata Brano | Tempo Elaborazione | Velocità (RTF) |
 | :--- | :---: | :---: | :---: |
 | **Brano Studio Italiano** | `~3:00` | **~61 s** | `0.34x` |
+| **Brano Studio FLAC (5:30)** | `~5:30` | **~121 s** | `0.37x` |
 | **Registrazione Sala Prove Live** | `~5:00` | **~150 s** | `0.50x` |
 
 ---
@@ -110,7 +111,7 @@ pip install -e .
 **Oppure da CLI:**
 
 ```bash
-ghepensai studio           # Avvia l'app web locale su http://127.0.0.1:8765
+ghepensai studio           # Avvia l'app web locale su http://127.0.0.1:8420
 ghepensai check            # Verifica dipendenze, GPU, Tier e cache modelli
 ghepensai process song.mp3 # Genera il canzoniere direttamente da terminale
 ```
@@ -129,13 +130,13 @@ GhePensAI/
 │   ├── model_manager.py     # Registro & cache locale modelli AI
 │   ├── separator/           # Mel-Band RoFormer, BS-RoFormer 6-Stem, AI De-Reverb, HTDemucs
 │   ├── mixer/               # Motore Sala Prove Mini-Mixer (Spotify Pedalboard + -14 LUFS)
-│   ├── chord_detector/      # Neural BTC Transformer (170 accordi), Beat This!, teoria musicale
-│   ├── transcriber/         # Qwen3-ASR + Qwen3-ForcedAligner (+ fallback faster-whisper)
-│   ├── aggregator/          # Allineamento sillaba-accordo, struttura brano, PDF/MD/ChordPro
-│   ├── server/              # Backend FastAPI locale, coda job sequenziale, HTTP 206 streaming
+│   ├── chord_detector/      # Neural BTC Transformer (170 accordi, Beat-Sync), Beat This!, teoria musicale
+│   ├── transcriber/         # Whisper Large-v3-Turbo (default) + Qwen3-ASR & ForcedAligner
+│   ├── aggregator/          # Allineamento sillaba-accordo, Structure Engine v2, PDF/MD/ChordPro
+│   ├── server/              # Backend FastAPI locale, WebSocket auto-shutdown, coda job, HTTP 206 streaming
 │   └── cli.py               # CLI Typer (studio, process, check, models, setlist)
 ├── frontend/                # Interfaccia React 19 + TypeScript + Tailwind v4 (dist pre-compilato)
-├── tests/                   # Suite di test pytest (326 test)
+├── tests/                   # Suite di test pytest (336 test)
 ├── run_studio.sh            # Launcher Linux / macOS
 └── run_studio.ps1           # Launcher Windows
 ```
