@@ -663,3 +663,52 @@ class TestStudioFastAPI:
         pdf_out = tmp_path / "solo_wrap.pdf"
         PDFRenderer().render(sheet, pdf_out)
         assert pdf_out.exists() and pdf_out.read_bytes().startswith(b"%PDF")
+
+    def test_client_lifecycle_heartbeat_reload_cancel_and_auto_shutdown(self, tmp_path: Path):
+        import threading
+        import time
+
+        shutdown_event = threading.Event()
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        app = create_app(
+            store=store,
+            model_manager=mm,
+            auto_shutdown=True,
+            shutdown_grace_sec=0.15,
+            on_shutdown=shutdown_event.set,
+        )
+        client = TestClient(app)
+
+        # 1. Due schede aperte -> chiudendo solo tab_a NON chiude il server
+        r1 = client.post("/api/system/heartbeat", json={"client_id": "tab_a"})
+        assert r1.status_code == 200 and r1.json()["active_clients"] == 1
+        r2 = client.post("/api/system/heartbeat", json={"client_id": "tab_b"})
+        assert r2.status_code == 200 and r2.json()["active_clients"] == 2
+
+        rc1 = client.post("/api/system/client-close", json={"client_id": "tab_a"})
+        assert rc1.status_code == 200
+        assert rc1.json()["active_clients"] == 1
+        assert rc1.json()["auto_shutdown_scheduled"] is False
+
+        # 2. Chiude tab_b ma simula F5 (reload) con tab_c entro 50ms -> arresto ANNULLATO!
+        rc2 = client.post("/api/system/client-close", json={"client_id": "tab_b"})
+        assert rc2.status_code == 200 and rc2.json()["auto_shutdown_scheduled"] is True
+        time.sleep(0.05)
+        r3 = client.post("/api/system/heartbeat", json={"client_id": "tab_c"})
+        assert r3.status_code == 200 and r3.json()["active_clients"] == 1
+        time.sleep(0.25)
+        assert not shutdown_event.is_set(), "F5 reload doveva annullare l'auto-shutdown"
+
+        # 3. Chiude l'ultima scheda (via sendBeacon text payload) -> dopo grace_sec scatta shutdown!
+        rc3 = client.post(
+            "/api/system/client-close",
+            content='{"client_id": "tab_c"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        assert rc3.status_code == 200 and rc3.json()["auto_shutdown_scheduled"] is True
+        assert shutdown_event.wait(timeout=2.0), "L'auto-shutdown doveva scattare alla chiusura dell'ultima scheda"
+
+        # 4. Endpoint manuale free-memory
+        rf = client.post("/api/system/free-memory")
+        assert rf.status_code == 200 and rf.json()["ok"] is True

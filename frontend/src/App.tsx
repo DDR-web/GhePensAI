@@ -94,6 +94,12 @@ export default function App() {
 
   // Synced Audio Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const clientIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tab_${Math.random().toString(36).slice(2)}_${Date.now()}`
+  );
+  const closeBeaconSentRef = useRef(false);
   const [stemSource, setStemSource] = useState<AudioStemSource>('original');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -115,6 +121,57 @@ export default function App() {
     api.getSystemInfo().then(setSysInfo).catch(() => {});
     loadProjects();
   }, [loadProjects]);
+
+  // Heartbeat + rilascio automatico RAM/VRAM alla chiusura della finestra/scheda browser
+  useEffect(() => {
+    const cid = clientIdRef.current;
+    const sendHeartbeat = () => {
+      fetch('/api/system/heartbeat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: cid }),
+        keepalive: true,
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const timer = window.setInterval(sendHeartbeat, 4000);
+
+    const sendClose = () => {
+      if (closeBeaconSentRef.current) return;
+      closeBeaconSentRef.current = true;
+      try {
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.removeAttribute('src');
+        }
+      } catch {
+        // ignore
+      }
+      const payload = JSON.stringify({ client_id: cid });
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        navigator.sendBeacon(
+          '/api/system/client-close',
+          new Blob([payload], { type: 'application/json' })
+        );
+      } else {
+        fetch('/api/system/client-close', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    };
+
+    window.addEventListener('pagehide', sendClose);
+    window.addEventListener('beforeunload', sendClose);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', sendClose);
+      window.removeEventListener('beforeunload', sendClose);
+    };
+  }, []);
 
   const openProject = useCallback(async (projectId: string) => {
     const proj = await api.getProject(projectId);

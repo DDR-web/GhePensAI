@@ -23,6 +23,7 @@ if _sys.platform == "win32":
 
 import importlib
 import logging
+import os
 import re
 import shutil
 import socket
@@ -172,9 +173,30 @@ def studio(
     host: Annotated[str, typer.Option("--host", help="Indirizzo locale di bind.")] = config.STUDIO_HOST,
     port: Annotated[int, typer.Option("--port", "-p", help="Porta HTTP locale.")] = config.STUDIO_PORT,
     no_open: Annotated[bool, typer.Option("--no-open", help="Avvia il server senza aprire la finestra.")] = False,
+    auto_shutdown: Annotated[
+        bool,
+        typer.Option(
+            "--auto-shutdown/--no-auto-shutdown",
+            help="Chiude automaticamente il server e libera RAM/VRAM alla chiusura del browser.",
+        ),
+    ] = True,
 ) -> None:
     """Avvia GhePensAI Studio 3.0 (Backend FastAPI locale + App React)."""
     _print_banner()
+
+    # Se un'istanza GhePensAI Studio è già attiva sulla porta preferita, riaprila senza duplicare GB in RAM
+    if not no_open:
+        existing_url = f"http://{host}:{port}"
+        try:
+            with urllib.request.urlopen(f"{existing_url}/api/system/info", timeout=0.6) as resp:
+                if resp.status == 200:
+                    console.print(f"  [bold green]Istanza già attiva:[/bold green] {existing_url}")
+                    _open_studio_window(existing_url)
+                    return
+        except Exception:
+            pass
+
+    os.environ["GHEPENSAI_AUTO_SHUTDOWN"] = "1" if (auto_shutdown and not no_open) else "0"
     actual_port = _find_free_port(host, port)
     url = f"http://{host}:{actual_port}"
 

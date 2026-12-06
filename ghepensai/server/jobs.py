@@ -91,6 +91,10 @@ class PipelineJobManager:
             job = self._jobs.get(job_id)
             return job.to_dict() if job else None
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(j.status in ("queued", "running") for j in self._jobs.values())
+
     def _update(
         self,
         job_id: str,

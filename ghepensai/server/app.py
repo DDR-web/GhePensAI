@@ -15,13 +15,18 @@ Espone l'API REST locale per:
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import signal
 import tempfile
+import threading
+import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -108,6 +113,113 @@ class MixerToSongbookRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Client Lifecycle Manager (Auto-free RAM/VRAM & clean shutdown on tab close)
+# ---------------------------------------------------------------------------
+
+
+class ClientLifecycleManager:
+    """
+    Traccia le schede browser attive tramite heartbeat e beacon di chiusura:
+      - Alla chiusura di una scheda libera subito RAM/VRAM (`clear_memory()`).
+      - Se `enabled=True` (modalità app desktop `ghepensai studio`) e tutte le schede
+        risultano chiuse per `grace_sec` secondi (es. 5s, così un refresh F5 annulla
+        l'arresto), libera tutta la memoria e chiude il processo uvicorn (`SIGTERM`).
+    """
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        grace_sec: float = 5.0,
+        stale_timeout_sec: float = 90.0,
+        has_active_jobs: Optional[Callable[[], bool]] = None,
+        on_shutdown: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self.enabled = enabled
+        self.grace_sec = max(0.05, float(grace_sec))
+        self.stale_timeout_sec = max(10.0, float(stale_timeout_sec))
+        self._has_active_jobs = has_active_jobs or (lambda: False)
+        self._on_shutdown = on_shutdown or self._default_shutdown
+        self._lock = threading.Lock()
+        self._active_clients: dict[str, float] = {}
+        self._had_client = False
+        self._shutdown_timer: Optional[threading.Timer] = None
+        self._shutdown_triggered = False
+
+        # Watchdog di sicurezza per crash del browser (solo in runtime reale, non nei test)
+        if self.enabled and on_shutdown is None:
+            threading.Thread(
+                target=self._stale_watchdog_loop,
+                name="ghepensai_lifecycle_watchdog",
+                daemon=True,
+            ).start()
+
+    @staticmethod
+    def _default_shutdown() -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    def heartbeat(self, client_id: str) -> int:
+        cid = (client_id or "default").strip() or "default"
+        with self._lock:
+            self._active_clients[cid] = time.monotonic()
+            self._had_client = True
+            if self._shutdown_timer is not None:
+                self._shutdown_timer.cancel()
+                self._shutdown_timer = None
+            return len(self._active_clients)
+
+    def client_closed(self, client_id: str) -> tuple[int, bool]:
+        cid = (client_id or "default").strip() or "default"
+        # Libera memoria PRIMA di avviare il timer di grazia così la finestra grace_sec è esatta
+        HardwareBackendManager.clear_memory()
+        scheduled = False
+        with self._lock:
+            self._active_clients.pop(cid, None)
+            remaining = len(self._active_clients)
+            if self.enabled and remaining == 0 and not self._shutdown_triggered:
+                if self._shutdown_timer is not None:
+                    self._shutdown_timer.cancel()
+                t = threading.Timer(self.grace_sec, self._execute_shutdown_if_empty)
+                t.daemon = True
+                t.start()
+                self._shutdown_timer = t
+                scheduled = True
+        return remaining, scheduled
+
+    def _execute_shutdown_if_empty(self) -> None:
+        with self._lock:
+            if self._shutdown_triggered or len(self._active_clients) > 0:
+                return
+            self._shutdown_triggered = True
+            self._shutdown_timer = None
+        logger.info(
+            "Nessuna finestra browser attiva: rilascio RAM/VRAM e arresto pulito di GhePensAI Studio."
+        )
+        HardwareBackendManager.clear_memory()
+        self._on_shutdown()
+
+    def _stale_watchdog_loop(self) -> None:
+        while not self._shutdown_triggered:
+            time.sleep(15.0)
+            now = time.monotonic()
+            should_shutdown = False
+            with self._lock:
+                if not self._had_client or self._shutdown_triggered:
+                    continue
+                stale = [
+                    cid for cid, ts in self._active_clients.items()
+                    if (now - ts) > self.stale_timeout_sec
+                ]
+                for cid in stale:
+                    self._active_clients.pop(cid, None)
+                if len(self._active_clients) == 0 and not self._has_active_jobs():
+                    should_shutdown = True
+            if should_shutdown:
+                self._execute_shutdown_if_empty()
+                return
+
+
+# ---------------------------------------------------------------------------
 # App Factory (testabile con progetti/modelli isolati)
 # ---------------------------------------------------------------------------
 
@@ -117,6 +229,10 @@ def create_app(
     model_manager: Optional[ModelManager] = None,
     job_manager: Optional[PipelineJobManager] = None,
     mixer_store: Optional[MixerStore] = None,
+    *,
+    auto_shutdown: Optional[bool] = None,
+    shutdown_grace_sec: float = 5.0,
+    on_shutdown: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     _store = store or ProjectStore()
     _mixer_store = mixer_store or MixerStore()
@@ -125,6 +241,17 @@ def create_app(
         store=_store,
         model_manager=_model_manager,
         mixer_store=_mixer_store,
+    )
+    _auto_shutdown = (
+        auto_shutdown
+        if auto_shutdown is not None
+        else os.getenv("GHEPENSAI_AUTO_SHUTDOWN", "0").strip().lower() in ("1", "true", "yes")
+    )
+    _lifecycle = ClientLifecycleManager(
+        enabled=_auto_shutdown,
+        grace_sec=shutdown_grace_sec,
+        has_active_jobs=_job_manager.has_active_jobs,
+        on_shutdown=on_shutdown,
     )
 
     app = FastAPI(
@@ -174,6 +301,46 @@ def create_app(
             "short_badge": hw.short_badge,
             "is_gpu": hw.is_gpu,
         }
+
+    async def _extract_client_id(request: Request, client_id: Optional[str] = None) -> str:
+        if client_id:
+            return client_id
+        try:
+            raw = await request.body()
+            if raw:
+                parsed = json.loads(raw.decode("utf-8", errors="ignore"))
+                if isinstance(parsed, dict) and parsed.get("client_id"):
+                    return str(parsed["client_id"])
+        except Exception:
+            pass
+        return "default"
+
+    @app.post("/api/system/heartbeat")
+    async def system_heartbeat(
+        request: Request,
+        client_id: Optional[str] = Query(None),
+    ) -> dict:
+        cid = await _extract_client_id(request, client_id)
+        active_count = _lifecycle.heartbeat(cid)
+        return {"ok": True, "active_clients": active_count}
+
+    @app.post("/api/system/client-close")
+    async def system_client_close(
+        request: Request,
+        client_id: Optional[str] = Query(None),
+    ) -> dict:
+        cid = await _extract_client_id(request, client_id)
+        remaining, scheduled = _lifecycle.client_closed(cid)
+        return {
+            "ok": True,
+            "active_clients": remaining,
+            "auto_shutdown_scheduled": scheduled,
+        }
+
+    @app.post("/api/system/free-memory")
+    def system_free_memory() -> dict:
+        HardwareBackendManager.clear_memory()
+        return {"ok": True}
 
     # ── 2. Local Model Manager ────────────────────────────────────────────
 

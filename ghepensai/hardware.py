@@ -328,15 +328,31 @@ class HardwareBackendManager:
 
     @classmethod
     def clear_memory(cls) -> None:
-        """Libera la memoria RAM e VRAM allocata dai modelli."""
+        """Libera la memoria RAM e VRAM allocata dai modelli (incluso malloc_trim su Linux)."""
+        gc.collect()
         gc.collect()
         if torch.cuda.is_available():
             try:
+                torch.cuda.synchronize()
+            except Exception:
+                pass
+            try:
                 torch.cuda.empty_cache()
+            except Exception:
+                pass
+            try:
+                torch.cuda.ipc_collect()
             except Exception:
                 pass
         if hasattr(torch, "mps") and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
             try:
                 torch.mps.empty_cache()
+            except Exception:
+                pass
+        import sys as _sys
+        if _sys.platform.startswith("linux"):
+            try:
+                import ctypes
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
             except Exception:
                 pass
