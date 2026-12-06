@@ -95,6 +95,16 @@ class PipelineJobManager:
         with self._lock:
             return any(j.status in ("queued", "running") for j in self._jobs.values())
 
+    def shutdown(self) -> None:
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        try:
+            self._dl_executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+
     def _update(
         self,
         job_id: str,

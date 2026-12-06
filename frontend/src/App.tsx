@@ -10,6 +10,7 @@ import {
   HardDrive,
   Loader2,
   Music2,
+  Power,
   Sliders,
   Sparkles,
   Trash2,
@@ -107,6 +108,15 @@ export default function App() {
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [volume, setVolume] = useState(0.95);
   const lastVolumeRef = useRef(0.95);
+  const [shortcutHud, setShortcutHud] = useState<string | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+  const [serverStopped, setServerStopped] = useState(false);
+
+  const flashHud = useCallback((text: string) => {
+    setShortcutHud(text);
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = window.setTimeout(() => setShortcutHud(null), 1100);
+  }, []);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -122,9 +132,47 @@ export default function App() {
     loadProjects();
   }, [loadProjects]);
 
-  // Heartbeat + rilascio automatico RAM/VRAM alla chiusura della finestra/scheda browser
+  // WebSocket live + Heartbeat + Beacon di chiusura per rilascio 100% RAM/VRAM alla chiusura finestra
   useEffect(() => {
+    // Rimuove l'eventuale parametro cache-buster `?v=...` dalla barra URL
+    try {
+      if (window.location.search.includes('v=')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    } catch {
+      // ignore
+    }
+
     const cid = clientIdRef.current;
+    let ws: WebSocket | null = null;
+    let wsPingTimer: number | null = null;
+    let unmounted = false;
+
+    const connectWs = () => {
+      if (unmounted || closeBeaconSentRef.current) return;
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const sock = new WebSocket(`${proto}//${window.location.host}/api/system/ws/${encodeURIComponent(cid)}`);
+        ws = sock;
+        sock.onopen = () => {
+          if (wsPingTimer) window.clearInterval(wsPingTimer);
+          wsPingTimer = window.setInterval(() => {
+            if (sock.readyState === WebSocket.OPEN) {
+              sock.send('ping');
+            }
+          }, 15000);
+        };
+        sock.onclose = () => {
+          if (wsPingTimer) {
+            window.clearInterval(wsPingTimer);
+            wsPingTimer = null;
+          }
+        };
+      } catch {
+        // Fallback agli heartbeat HTTP sotto
+      }
+    };
+
     const sendHeartbeat = () => {
       fetch('/api/system/heartbeat', {
         method: 'POST',
@@ -134,12 +182,20 @@ export default function App() {
       }).catch(() => {});
     };
 
+    connectWs();
     sendHeartbeat();
     const timer = window.setInterval(sendHeartbeat, 4000);
 
     const sendClose = () => {
       if (closeBeaconSentRef.current) return;
       closeBeaconSentRef.current = true;
+      try {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.close(1000, 'page_closed');
+        }
+      } catch {
+        // ignore
+      }
       try {
         if (audioRef.current) {
           audioRef.current.pause();
@@ -166,10 +222,19 @@ export default function App() {
 
     window.addEventListener('pagehide', sendClose);
     window.addEventListener('beforeunload', sendClose);
+    window.addEventListener('unload', sendClose);
     return () => {
+      unmounted = true;
       window.clearInterval(timer);
+      if (wsPingTimer) window.clearInterval(wsPingTimer);
+      try {
+        ws?.close();
+      } catch {
+        // ignore
+      }
       window.removeEventListener('pagehide', sendClose);
       window.removeEventListener('beforeunload', sendClose);
+      window.removeEventListener('unload', sendClose);
     };
   }, []);
 
@@ -232,10 +297,12 @@ export default function App() {
     if (!el || !activeProject) return;
     if (el.paused) {
       el.play().catch(() => {});
+      flashHud('▶ Play');
     } else {
       el.pause();
+      flashHud('⏸ Pausa');
     }
-  }, [activeProject]);
+  }, [activeProject, flashHud]);
 
   const handleSeek = useCallback((t: number) => {
     const el = audioRef.current;
@@ -250,8 +317,9 @@ export default function App() {
       const el = audioRef.current;
       const base = el ? el.currentTime : currentTime;
       handleSeek(base + deltaSec);
+      flashHud(deltaSec > 0 ? `⏩ +${deltaSec}s` : `⏪ ${deltaSec}s`);
     },
-    [currentTime, handleSeek]
+    [currentTime, handleSeek, flashHud]
   );
 
   const handleVolumeChange = useCallback((nextVol: number) => {
@@ -260,23 +328,40 @@ export default function App() {
     setVolume(clamped);
   }, []);
 
-  const handleVolumeBy = useCallback((delta: number) => {
-    setVolume((prev) => {
-      const clamped = Math.round(Math.max(0, Math.min(1, prev + delta)) * 100) / 100;
-      if (clamped > 0.001) lastVolumeRef.current = clamped;
-      return clamped;
-    });
-  }, []);
+  const handleVolumeBy = useCallback(
+    (delta: number) => {
+      setVolume((prev) => {
+        const clamped = Math.round(Math.max(0, Math.min(1, prev + delta)) * 100) / 100;
+        if (clamped > 0.001) lastVolumeRef.current = clamped;
+        flashHud(clamped <= 0.001 ? '🔇 Muto' : `🔊 ${Math.round(clamped * 100)}%`);
+        return clamped;
+      });
+    },
+    [flashHud]
+  );
 
   const handleToggleMute = useCallback(() => {
     setVolume((prev) => {
       if (prev <= 0.001) {
-        return lastVolumeRef.current > 0.001 ? lastVolumeRef.current : 0.85;
+        const restored = lastVolumeRef.current > 0.001 ? lastVolumeRef.current : 0.85;
+        flashHud(`🔊 ${Math.round(restored * 100)}%`);
+        return restored;
       }
       lastVolumeRef.current = prev;
+      flashHud('🔇 Muto');
       return 0;
     });
-  }, []);
+  }, [flashHud]);
+
+  const handleManualShutdown = async () => {
+    try {
+      audioRef.current?.pause();
+      await fetch('/api/system/shutdown', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setServerStopped(true);
+  };
 
   usePlayerShortcuts({
     enabled:
@@ -462,6 +547,14 @@ export default function App() {
             className="flex items-center gap-1.5 rounded-lg border border-[#FFD300]/50 bg-[#FFD300]/10 px-3 py-1.5 text-xs font-bold text-[#FFD300] hover:bg-[#FFD300]/20"
           >
             <BookOpen className="h-3.5 w-3.5" /> Setlist PDF
+          </button>
+
+          <button
+            onClick={handleManualShutdown}
+            className="flex items-center gap-1.5 rounded-lg border border-red-900/60 bg-red-950/40 px-2.5 py-1.5 text-xs font-bold text-red-300 hover:border-red-500 hover:bg-red-900/50 hover:text-white"
+            title="Arresto immediato del server locale e rilascio totale di RAM/VRAM"
+          >
+            <Power className="h-3.5 w-3.5" /> Spegni
           </button>
         </div>
       </header>
@@ -856,6 +949,26 @@ export default function App() {
           </>
         )}
       </div>
+
+      {/* SHORTCUT FEEDBACK HUD */}
+      {shortcutHud && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[#FFD300]/50 bg-black/85 px-4 py-1.5 font-mono text-xs font-bold text-[#FFD300] shadow-2xl backdrop-blur">
+          {shortcutHud}
+        </div>
+      )}
+
+      {/* MANUAL SHUTDOWN CONFIRMATION OVERLAY */}
+      {serverStopped && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0d0d0d]/95 p-6 text-center backdrop-blur">
+          <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-400">
+            <Power className="h-7 w-7" />
+          </div>
+          <h2 className="text-xl font-black text-white">GhePensAI Studio arrestato</h2>
+          <p className="mt-2 max-w-md text-sm text-zinc-400">
+            Tutta la RAM e la VRAM sono state liberate. Puoi chiudere questa finestra.
+          </p>
+        </div>
+      )}
 
       {/* MODALS */}
       {showModelManager && <ModelManagerModal onClose={() => setShowModelManager(false)} />}

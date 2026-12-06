@@ -233,7 +233,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
       <div
         key={`${secIdx}-${lineIdx}`}
         data-active-line={isActiveLine ? 'true' : 'false'}
-        className={`group rounded-xl px-3 py-1.5 transition-colors ${
+        className={`group min-w-0 rounded-xl px-3 py-1.5 transition-colors ${
           isActiveLine
             ? lightMode
               ? 'bg-amber-100/80 ring-1 ring-amber-400/70'
@@ -243,110 +243,123 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             : 'hover:bg-zinc-800/35'
         }`}
       >
-        {/* Riga Accordi: wrap automatico su strumentali lunghi, posizionamento esatto `ch` sulle sillabe cantate */}
-        {placed.length > 0 &&
-          (isInstrumental ? (
+        {isInstrumental ? (
+          <div className="w-full min-w-0">
+            {placed.length > 0 && (
+              <div
+                className="font-sheet mb-1.5 flex w-full flex-wrap items-center gap-x-2.5 gap-y-2 select-none"
+                style={{ fontSize: `${fontSize}px` }}
+              >
+                {placed.map(({ cd, displayLabel, enLabel, isChordActive }) => (
+                  <button
+                    key={cd.id}
+                    onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
+                    onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
+                    onMouseLeave={() => setHoveredChord(null)}
+                    className={`rounded-md border px-2 py-0.5 font-bold leading-snug transition ${
+                      isChordActive
+                        ? 'scale-105 border-[#FFD300] bg-[#FFD300] text-black shadow-sm'
+                        : lightMode
+                        ? 'border-red-300/60 bg-red-50 text-red-700 hover:bg-red-100'
+                        : 'border-red-500/20 bg-red-500/5 text-[#FF6B6B] hover:border-[#FFD300]/50 hover:bg-[#FFD300]/15 hover:text-[#FFD300]'
+                    }`}
+                    title="Clicca per scegliere tra Top-3 IA"
+                  >
+                    {displayLabel}
+                  </button>
+                ))}
+              </div>
+            )}
             <div
-              className="font-sheet mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 select-none"
+              className={`font-sheet leading-relaxed ${
+                lightMode ? 'italic text-stone-500' : 'italic text-zinc-500'
+              }`}
               style={{ fontSize: `${fontSize}px` }}
             >
-              {placed.map(({ cd, displayLabel, enLabel, isChordActive }) => (
-                <button
-                  key={cd.id}
-                  onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
-                  onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
-                  onMouseLeave={() => setHoveredChord(null)}
-                  className={`rounded px-1.5 py-0.5 font-bold leading-none transition ${
-                    isChordActive
-                      ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
-                      : lightMode
-                      ? 'text-red-700 hover:bg-red-100'
-                      : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
-                  }`}
-                  title="Clicca per scegliere tra Top-3 IA"
-                >
-                  {displayLabel}
-                </button>
-              ))}
+              <span
+                onClick={() => onSeekAndPlay(line.start_time)}
+                className="cursor-pointer hover:underline"
+              >
+                {cleanText}
+              </span>
             </div>
-          ) : (
-            <div
-              className="font-sheet relative mb-0.5 select-none"
-              style={{
-                fontSize: `${fontSize}px`,
-                height: `${Math.round(fontSize * 1.65)}px`,
-                minWidth: `${minRowCh}ch`,
-              }}
-            >
-              {placed.map(({ cd, displayLabel, enLabel, col, isChordActive }) => (
-                <button
-                  key={cd.id}
-                  onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
-                  onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
-                  onMouseLeave={() => setHoveredChord(null)}
-                  style={{ left: `${col}ch` }}
-                  className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
-                    isChordActive
-                      ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
-                      : lightMode
-                      ? 'text-red-700 hover:bg-red-100'
-                      : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
-                  }`}
-                  title="Clicca per scegliere tra Top-3 IA o spostare sulla sillaba"
-                >
-                  {displayLabel}
-                </button>
-              ))}
-            </div>
-          ))}
-
-        {/* Riga Testo (parole cliccabili per seek istantaneo) */}
-        <div
-          className={`font-sheet whitespace-pre leading-relaxed ${
-            isInstrumental
-              ? lightMode
-                ? 'italic text-stone-500'
-                : 'italic text-zinc-500'
-              : lightMode
-              ? 'text-stone-900'
-              : 'text-zinc-100'
-          }`}
-          style={{ fontSize: `${fontSize}px` }}
-        >
-          {!isInstrumental && line.words && line.words.length > 0 ? (
-            line.words.map((w, wIdx) => {
-              const isWordActive =
-                isPlaying && currentTime >= w.start_time - 0.05 && currentTime <= w.end_time + 0.1;
-              return (
-                <React.Fragment key={`${w.start_time}-${wIdx}`}>
-                  <span
-                    onClick={() => onSeekAndPlay(w.start_time)}
-                    className={`cursor-pointer rounded-xs transition ${
-                      isWordActive
-                        ? lightMode
-                          ? 'bg-amber-300 font-bold text-black'
-                          : 'bg-[#FFD300]/30 font-bold text-[#FFD300]'
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            {placed.length > 0 && (
+              <div
+                className="font-sheet relative mb-0.5 select-none"
+                style={{
+                  fontSize: `${fontSize}px`,
+                  height: `${Math.round(fontSize * 1.65)}px`,
+                  minWidth: `${minRowCh}ch`,
+                }}
+              >
+                {placed.map(({ cd, displayLabel, enLabel, col, isChordActive }) => (
+                  <button
+                    key={cd.id}
+                    onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
+                    onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
+                    onMouseLeave={() => setHoveredChord(null)}
+                    style={{ left: `${col}ch` }}
+                    className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
+                      isChordActive
+                        ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
                         : lightMode
-                        ? 'hover:bg-stone-300/60'
-                        : 'hover:bg-zinc-700/60'
+                        ? 'text-red-700 hover:bg-red-100'
+                        : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
                     }`}
-                    title={`Vai a ${formatTimeMMSS(w.start_time)}`}
+                    title="Clicca per scegliere tra Top-3 IA o spostare sulla sillaba"
                   >
-                    {w.text}
-                  </span>
-                  {wIdx < line.words.length - 1 ? ' ' : ''}
-                </React.Fragment>
-              );
-            })
-          ) : (
-            <span
-              onClick={() => onSeekAndPlay(line.start_time)}
-              className="cursor-pointer hover:underline"
+                    {displayLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Riga Testo (parole cliccabili per seek istantaneo) */}
+            <div
+              className={`font-sheet whitespace-pre leading-relaxed ${
+                lightMode ? 'text-stone-900' : 'text-zinc-100'
+              }`}
+              style={{ fontSize: `${fontSize}px` }}
             >
-              {cleanText}
-            </span>
-          )}
-        </div>
+              {line.words && line.words.length > 0 ? (
+                line.words.map((w, wIdx) => {
+                  const isWordActive =
+                    isPlaying && currentTime >= w.start_time - 0.05 && currentTime <= w.end_time + 0.1;
+                  return (
+                    <React.Fragment key={`${w.start_time}-${wIdx}`}>
+                      <span
+                        onClick={() => onSeekAndPlay(w.start_time)}
+                        className={`cursor-pointer rounded-xs transition ${
+                          isWordActive
+                            ? lightMode
+                              ? 'bg-amber-300 font-bold text-black'
+                              : 'bg-[#FFD300]/30 font-bold text-[#FFD300]'
+                            : lightMode
+                            ? 'hover:bg-stone-300/60'
+                            : 'hover:bg-zinc-700/60'
+                        }`}
+                        title={`Vai a ${formatTimeMMSS(w.start_time)}`}
+                      >
+                        {w.text}
+                      </span>
+                      {wIdx < line.words.length - 1 ? ' ' : ''}
+                    </React.Fragment>
+                  );
+                })
+              ) : (
+                <span
+                  onClick={() => onSeekAndPlay(line.start_time)}
+                  className="cursor-pointer hover:underline"
+                >
+                  {cleanText}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -662,7 +675,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                     ({formatTimeMMSS(section.start_time)} – {formatTimeMMSS(section.end_time)})
                   </span>
                 </div>
-                <div className="space-y-2 overflow-x-auto">
+                <div className="space-y-2">
                   {section.lines.map((ln, lineIdx) => renderLine(ln, secIdx, lineIdx))}
                 </div>
               </section>

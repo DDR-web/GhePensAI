@@ -705,6 +705,17 @@ export function useMultiTrackMixer(
     [duration, startPlaybackAt]
   );
 
+  const seekBy = useCallback(
+    (deltaSec: number) => {
+      const livePos =
+        isPlayingRef.current && ctxRef.current
+          ? playOffsetRef.current + Math.max(0, ctxRef.current.currentTime - playStartCtxTimeRef.current)
+          : playOffsetRef.current;
+      seek(livePos + deltaSec);
+    },
+    [seek]
+  );
+
   // RAF loop per playhead, VU meter & stato Noise Gate live sui 6 canali
   useEffect(() => {
     if (!isPlaying) {
@@ -764,5 +775,6 @@ export function useMultiTrackMixer(
     togglePlay,
     pause,
     seek,
+    seekBy,
   };
 }

@@ -118,7 +118,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
 
         {/* Volume & Mute (M · ↑/↓ ±5%) */}
         <div
-          className="hidden items-center gap-1.5 md:flex"
+          className="flex items-center gap-1.5"
           title="Scorciatoie: Spazio/K Play-Pausa · M Muto · ←/→ ±5s · ↑/↓ ±5% Volume"
         >
           <button

@@ -191,7 +191,7 @@ def studio(
             with urllib.request.urlopen(f"{existing_url}/api/system/info", timeout=0.6) as resp:
                 if resp.status == 200:
                     console.print(f"  [bold green]Istanza già attiva:[/bold green] {existing_url}")
-                    _open_studio_window(existing_url)
+                    _open_studio_window(f"{existing_url}/?v={config.VERSION}")
                     return
         except Exception:
             pass
@@ -220,7 +220,7 @@ def studio(
                             break
                 except Exception:
                     time.sleep(0.25)
-            _open_studio_window(url)
+            _open_studio_window(f"{url}/?v={config.VERSION}")
 
         threading.Thread(target=_wait_and_launch, daemon=True).start()
 
@@ -231,6 +231,7 @@ def studio(
         host=host,
         port=actual_port,
         log_level="warning",
+        timeout_graceful_shutdown=2,
     )
 
 

@@ -712,3 +712,48 @@ class TestStudioFastAPI:
         # 4. Endpoint manuale free-memory
         rf = client.post("/api/system/free-memory")
         assert rf.status_code == 200 and rf.json()["ok"] is True
+
+    def test_spa_index_sets_no_cache_headers(self, tmp_path: Path):
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        client = TestClient(create_app(store=store, model_manager=mm))
+        r = client.get("/")
+        assert r.status_code == 200
+        cc = r.headers.get("cache-control", "").lower()
+        assert "no-store" in cc and "no-cache" in cc
+
+    def test_websocket_lifecycle_and_manual_shutdown_endpoint(self, tmp_path: Path):
+        import threading
+
+        ws_shutdown_event = threading.Event()
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        app = create_app(
+            store=store,
+            model_manager=mm,
+            auto_shutdown=True,
+            shutdown_grace_sec=0.15,
+            on_shutdown=ws_shutdown_event.set,
+        )
+        client = TestClient(app)
+
+        # Connessione WebSocket -> ping/pong -> chiusura socket -> trigger auto-shutdown
+        with client.websocket_connect("/api/system/ws/ws_tab_1") as ws:
+            ws.send_text("ping")
+            assert ws.receive_text() == "pong"
+            assert not ws_shutdown_event.is_set()
+
+        assert ws_shutdown_event.wait(timeout=2.0), "La chiusura WebSocket doveva attivare l'auto-shutdown"
+
+        # Endpoint manuale /api/system/shutdown
+        manual_event = threading.Event()
+        app2 = create_app(
+            store=store,
+            model_manager=mm,
+            auto_shutdown=False,
+            on_shutdown=manual_event.set,
+        )
+        client2 = TestClient(app2)
+        rs = client2.post("/api/system/shutdown")
+        assert rs.status_code == 200 and rs.json()["shutting_down"] is True
+        assert manual_event.wait(timeout=2.0), "POST /api/system/shutdown doveva invocare on_shutdown"

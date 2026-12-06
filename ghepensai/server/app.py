@@ -26,7 +26,17 @@ import uuid
 from pathlib import Path
 from typing import Callable, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -119,34 +129,41 @@ class MixerToSongbookRequest(BaseModel):
 
 class ClientLifecycleManager:
     """
-    Traccia le schede browser attive tramite heartbeat e beacon di chiusura:
-      - Alla chiusura di una scheda libera subito RAM/VRAM (`clear_memory()`).
-      - Se `enabled=True` (modalità app desktop `ghepensai studio`) e tutte le schede
-        risultano chiuse per `grace_sec` secondi (es. 5s, così un refresh F5 annulla
-        l'arresto), libera tutta la memoria e chiude il processo uvicorn (`SIGTERM`).
+    Traccia le schede browser attive tramite WebSocket live + heartbeat/beacon HTTP:
+      - Alla chiusura della finestra/scheda il WebSocket riceve `WebSocketDisconnect`
+        in <5ms (impossibile da perdere come `sendBeacon`), libera RAM/VRAM e avvia
+        un timer di grazia di `grace_sec` secondi (così F5 annulla l'arresto).
+      - Allo scadere a 0 schede attive, chiude gli executor, libera RAM/VRAM, invia
+        SIGTERM e attiva un failsafe `os._exit(0)` dopo 2.5s → 0 MB RAM / 0 MB VRAM.
     """
 
     def __init__(
         self,
         *,
         enabled: bool,
-        grace_sec: float = 5.0,
+        grace_sec: float = 4.0,
         stale_timeout_sec: float = 90.0,
+        startup_orphan_sec: float = 120.0,
         has_active_jobs: Optional[Callable[[], bool]] = None,
+        on_pre_shutdown: Optional[Callable[[], None]] = None,
         on_shutdown: Optional[Callable[[], None]] = None,
     ) -> None:
         self.enabled = enabled
         self.grace_sec = max(0.05, float(grace_sec))
         self.stale_timeout_sec = max(10.0, float(stale_timeout_sec))
+        self.startup_orphan_sec = max(15.0, float(startup_orphan_sec))
         self._has_active_jobs = has_active_jobs or (lambda: False)
+        self._on_pre_shutdown = on_pre_shutdown
         self._on_shutdown = on_shutdown or self._default_shutdown
         self._lock = threading.Lock()
         self._active_clients: dict[str, float] = {}
+        self._ws_clients: set[str] = set()
         self._had_client = False
+        self._started_at = time.monotonic()
         self._shutdown_timer: Optional[threading.Timer] = None
         self._shutdown_triggered = False
 
-        # Watchdog di sicurezza per crash del browser (solo in runtime reale, non nei test)
+        # Watchdog di sicurezza per crash del browser o lancio orfano (solo runtime reale)
         if self.enabled and on_shutdown is None:
             threading.Thread(
                 target=self._stale_watchdog_loop,
@@ -156,7 +173,49 @@ class ClientLifecycleManager:
 
     @staticmethod
     def _default_shutdown() -> None:
+        def _failsafe_hard_exit() -> None:
+            time.sleep(2.5)
+            os._exit(0)
+
+        threading.Thread(target=_failsafe_hard_exit, daemon=True).start()
         os.kill(os.getpid(), signal.SIGTERM)
+
+    def _active_count_locked(self) -> int:
+        return len(self._ws_clients | set(self._active_clients.keys()))
+
+    def _schedule_shutdown_locked(self) -> bool:
+        if not self.enabled or self._shutdown_triggered:
+            return False
+        if self._shutdown_timer is not None:
+            self._shutdown_timer.cancel()
+        t = threading.Timer(self.grace_sec, self._execute_shutdown_if_empty)
+        t.daemon = True
+        t.start()
+        self._shutdown_timer = t
+        return True
+
+    def register_ws(self, client_id: str) -> int:
+        cid = (client_id or "default").strip() or "default"
+        with self._lock:
+            self._ws_clients.add(cid)
+            self._active_clients[cid] = time.monotonic()
+            self._had_client = True
+            if self._shutdown_timer is not None:
+                self._shutdown_timer.cancel()
+                self._shutdown_timer = None
+            return self._active_count_locked()
+
+    def unregister_ws(self, client_id: str) -> tuple[int, bool]:
+        cid = (client_id or "default").strip() or "default"
+        HardwareBackendManager.clear_memory()
+        scheduled = False
+        with self._lock:
+            self._ws_clients.discard(cid)
+            self._active_clients.pop(cid, None)
+            remaining = self._active_count_locked()
+            if remaining == 0:
+                scheduled = self._schedule_shutdown_locked()
+        return remaining, scheduled
 
     def heartbeat(self, client_id: str) -> int:
         cid = (client_id or "default").strip() or "default"
@@ -166,7 +225,7 @@ class ClientLifecycleManager:
             if self._shutdown_timer is not None:
                 self._shutdown_timer.cancel()
                 self._shutdown_timer = None
-            return len(self._active_clients)
+            return self._active_count_locked()
 
     def client_closed(self, client_id: str) -> tuple[int, bool]:
         cid = (client_id or "default").strip() or "default"
@@ -174,27 +233,55 @@ class ClientLifecycleManager:
         HardwareBackendManager.clear_memory()
         scheduled = False
         with self._lock:
+            self._ws_clients.discard(cid)
             self._active_clients.pop(cid, None)
-            remaining = len(self._active_clients)
-            if self.enabled and remaining == 0 and not self._shutdown_triggered:
-                if self._shutdown_timer is not None:
-                    self._shutdown_timer.cancel()
-                t = threading.Timer(self.grace_sec, self._execute_shutdown_if_empty)
-                t.daemon = True
-                t.start()
-                self._shutdown_timer = t
-                scheduled = True
+            remaining = self._active_count_locked()
+            if remaining == 0:
+                scheduled = self._schedule_shutdown_locked()
         return remaining, scheduled
+
+    def force_shutdown(self, delay_sec: float = 0.25) -> None:
+        with self._lock:
+            if self._shutdown_triggered:
+                return
+            self._ws_clients.clear()
+            self._active_clients.clear()
+            if self._shutdown_timer is not None:
+                self._shutdown_timer.cancel()
+            t = threading.Timer(max(0.05, delay_sec), self._execute_shutdown_force)
+            t.daemon = True
+            t.start()
+            self._shutdown_timer = t
+
+    def _execute_shutdown_force(self) -> None:
+        with self._lock:
+            if self._shutdown_triggered:
+                return
+            self._shutdown_triggered = True
+            self._shutdown_timer = None
+        logger.info("Arresto manuale richiesto: rilascio RAM/VRAM e spegnimento di GhePensAI Studio.")
+        if self._on_pre_shutdown is not None:
+            try:
+                self._on_pre_shutdown()
+            except Exception:
+                pass
+        HardwareBackendManager.clear_memory()
+        self._on_shutdown()
 
     def _execute_shutdown_if_empty(self) -> None:
         with self._lock:
-            if self._shutdown_triggered or len(self._active_clients) > 0:
+            if self._shutdown_triggered or self._active_count_locked() > 0:
                 return
             self._shutdown_triggered = True
             self._shutdown_timer = None
         logger.info(
             "Nessuna finestra browser attiva: rilascio RAM/VRAM e arresto pulito di GhePensAI Studio."
         )
+        if self._on_pre_shutdown is not None:
+            try:
+                self._on_pre_shutdown()
+            except Exception:
+                pass
         HardwareBackendManager.clear_memory()
         self._on_shutdown()
 
@@ -204,16 +291,21 @@ class ClientLifecycleManager:
             now = time.monotonic()
             should_shutdown = False
             with self._lock:
-                if not self._had_client or self._shutdown_triggered:
-                    continue
-                stale = [
-                    cid for cid, ts in self._active_clients.items()
-                    if (now - ts) > self.stale_timeout_sec
-                ]
-                for cid in stale:
-                    self._active_clients.pop(cid, None)
-                if len(self._active_clients) == 0 and not self._has_active_jobs():
-                    should_shutdown = True
+                if self._shutdown_triggered:
+                    return
+                if not self._had_client:
+                    if (now - self._started_at) > self.startup_orphan_sec and not self._has_active_jobs():
+                        should_shutdown = True
+                else:
+                    # Non sfrattare mai client che hanno un WebSocket live aperto
+                    stale = [
+                        cid for cid, ts in self._active_clients.items()
+                        if cid not in self._ws_clients and (now - ts) > self.stale_timeout_sec
+                    ]
+                    for cid in stale:
+                        self._active_clients.pop(cid, None)
+                    if self._active_count_locked() == 0 and not self._has_active_jobs():
+                        should_shutdown = True
             if should_shutdown:
                 self._execute_shutdown_if_empty()
                 return
@@ -231,7 +323,7 @@ def create_app(
     mixer_store: Optional[MixerStore] = None,
     *,
     auto_shutdown: Optional[bool] = None,
-    shutdown_grace_sec: float = 5.0,
+    shutdown_grace_sec: float = 4.0,
     on_shutdown: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     _store = store or ProjectStore()
@@ -251,6 +343,7 @@ def create_app(
         enabled=_auto_shutdown,
         grace_sec=shutdown_grace_sec,
         has_active_jobs=_job_manager.has_active_jobs,
+        on_pre_shutdown=_job_manager.shutdown,
         on_shutdown=on_shutdown,
     )
 
@@ -341,6 +434,28 @@ def create_app(
     def system_free_memory() -> dict:
         HardwareBackendManager.clear_memory()
         return {"ok": True}
+
+    @app.post("/api/system/shutdown")
+    def system_shutdown() -> dict:
+        _lifecycle.force_shutdown(delay_sec=0.25)
+        return {"ok": True, "shutting_down": True}
+
+    @app.websocket("/api/system/ws/{client_id}")
+    async def system_ws(websocket: WebSocket, client_id: str):
+        await websocket.accept()
+        _lifecycle.register_ws(client_id)
+        try:
+            while True:
+                msg = await websocket.receive_text()
+                if msg == "ping":
+                    _lifecycle.heartbeat(client_id)
+                    await websocket.send_text("pong")
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            _lifecycle.unregister_ws(client_id)
 
     # ── 2. Local Model Manager ────────────────────────────────────────────
 
@@ -993,6 +1108,11 @@ def create_app(
     # ── 8. Serve Compiled React SPA (`frontend/dist`) ─────────────────────
 
     frontend_dist = config.PROJECT_ROOT / "frontend" / "dist"
+    _no_cache_headers = {
+        "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        "Pragma": "no-cache",
+        "Expires": "0",
+    }
     if frontend_dist.exists() and (frontend_dist / "index.html").exists():
         assets_dir = frontend_dist / "assets"
         if assets_dir.exists():
@@ -1000,7 +1120,7 @@ def create_app(
 
         @app.get("/", include_in_schema=False)
         def serve_spa_root():
-            return FileResponse(str(frontend_dist / "index.html"))
+            return FileResponse(str(frontend_dist / "index.html"), headers=_no_cache_headers)
 
         @app.get("/{full_path:path}", include_in_schema=False)
         def serve_spa_fallback(full_path: str):
@@ -1009,7 +1129,7 @@ def create_app(
             candidate = frontend_dist / full_path
             if candidate.exists() and candidate.is_file():
                 return FileResponse(str(candidate))
-            return FileResponse(str(frontend_dist / "index.html"))
+            return FileResponse(str(frontend_dist / "index.html"), headers=_no_cache_headers)
 
     return app
 

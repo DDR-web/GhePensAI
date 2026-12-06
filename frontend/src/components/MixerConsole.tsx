@@ -249,6 +249,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const lastMasterVolRef = useRef<number>(0.92);
+  const [shortcutHud, setShortcutHud] = useState<string | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+
+  const flashHud = useCallback((text: string) => {
+    setShortcutHud(text);
+    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+    hudTimerRef.current = window.setTimeout(() => setShortcutHud(null), 1100);
+  }, []);
 
   // Real-time 6-track WebAudio Engine
   const player = useMultiTrackMixer(activeSession, mixerState, bypassCompare);
@@ -264,33 +272,46 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const handleMixerVolumeBy = useCallback(
     (delta: number) => {
-      const next = Math.round(Math.max(0, Math.min(1, player.masterVolume + delta)) * 100) / 100;
-      if (next > 0.001) lastMasterVolRef.current = next;
-      player.setMasterVolume(next);
+      player.setMasterVolume((prev) => {
+        const next = Math.round(Math.max(0, Math.min(1, prev + delta)) * 100) / 100;
+        if (next > 0.001) lastMasterVolRef.current = next;
+        flashHud(next <= 0.001 ? '🔇 Muto' : `🔊 ${Math.round(next * 100)}%`);
+        return next;
+      });
     },
-    [player]
+    [player, flashHud]
   );
 
   const handleMixerToggleMute = useCallback(() => {
-    if (player.masterVolume <= 0.001) {
-      player.setMasterVolume(lastMasterVolRef.current > 0.001 ? lastMasterVolRef.current : 0.85);
-    } else {
-      lastMasterVolRef.current = player.masterVolume;
-      player.setMasterVolume(0);
-    }
-  }, [player]);
+    player.setMasterVolume((prev) => {
+      if (prev <= 0.001) {
+        const restored = lastMasterVolRef.current > 0.001 ? lastMasterVolRef.current : 0.85;
+        flashHud(`🔊 ${Math.round(restored * 100)}%`);
+        return restored;
+      }
+      lastMasterVolRef.current = prev;
+      flashHud('🔇 Muto');
+      return 0;
+    });
+  }, [player, flashHud]);
+
+  const handleMixerTogglePlay = useCallback(() => {
+    flashHud(player.isPlaying ? '⏸ Pausa' : '▶ Play');
+    player.togglePlay();
+  }, [player, flashHud]);
 
   const handleMixerSeekBy = useCallback(
     (deltaSec: number) => {
-      player.seek(player.currentTime + deltaSec);
+      player.seekBy(deltaSec);
+      flashHud(deltaSec > 0 ? `⏩ +${deltaSec}s` : `⏪ ${deltaSec}s`);
     },
-    [player]
+    [player, flashHud]
   );
 
   usePlayerShortcuts({
     enabled: Boolean(activeSession),
     isReady: player.isReady,
-    onTogglePlay: player.togglePlay,
+    onTogglePlay: handleMixerTogglePlay,
     onToggleMute: handleMixerToggleMute,
     onSeekBy: handleMixerSeekBy,
     onVolumeBy: handleMixerVolumeBy,
@@ -1694,6 +1715,11 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
           </div>
         )}
       </main>
+      {shortcutHud && (
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[#FFD300]/50 bg-black/85 px-4 py-1.5 font-mono text-xs font-bold text-[#FFD300] shadow-2xl backdrop-blur">
+          {shortcutHud}
+        </div>
+      )}
     </div>
   );
 };
