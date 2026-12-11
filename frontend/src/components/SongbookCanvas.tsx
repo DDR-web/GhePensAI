@@ -7,6 +7,7 @@ import {
   FileCode2,
   FileText,
   Guitar,
+  Loader2,
   Minus,
   Piano,
   Play,
@@ -75,6 +76,8 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
   const [diagramInstrument, setDiagramInstrument] = useState<'guitar' | 'piano'>('guitar');
   const [autoscrollSpeed, setAutoscrollSpeed] = useState(0); // 0 = OFF, 1..5
   const [copied, setCopied] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState(0);
   const [capoApplied, setCapoApplied] = useState(false);
   const [hoveredChord, setHoveredChord] = useState<{ en: string; display: string } | null>(null);
   const [editingChord, setEditingChord] = useState<{ chord: AlignedChord; maxLen: number } | null>(
@@ -189,6 +192,54 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
     await navigator.clipboard.writeText(out.join('\n'));
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleExportPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    setPdfProgress(14);
+    const timer = window.setInterval(() => {
+      setPdfProgress((prev) =>
+        prev < 88 ? Math.min(88, prev + Math.max(2, (88 - prev) * 0.18)) : prev
+      );
+    }, 120);
+
+    try {
+      const url = api.getExportUrl(project.project_id, 'pdf', {
+        notation,
+        semitones,
+        vocabMode,
+      });
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        throw new Error(`Errore generazione PDF (HTTP ${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const disp = resp.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/i);
+      const fallbackName = `${sheet.title.replace(/[^\w\-]+/g, '_') || project.project_id}.pdf`;
+      const filename = match?.[1] || fallbackName;
+
+      window.clearInterval(timer);
+      setPdfProgress(100);
+
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+
+      await new Promise((resolve) => window.setTimeout(resolve, 220));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Errore durante la generazione del PDF');
+    } finally {
+      window.clearInterval(timer);
+      setExportingPdf(false);
+      setPdfProgress(0);
+    }
   };
 
   const renderLine = (line: AlignedLine, secIdx: number, lineIdx: number) => {
@@ -579,12 +630,20 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             {copied ? 'Copiato' : 'Copia'}
           </button>
 
-          <a
-            href={api.getExportUrl(project.project_id, 'pdf', { notation, semitones, vocabMode })}
-            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-2.5 py-1.5 font-bold text-black hover:bg-[#FFE344]"
+          <button
+            type="button"
+            disabled={exportingPdf}
+            onClick={handleExportPdf}
+            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-2.5 py-1.5 font-bold text-black transition hover:bg-[#FFE344] disabled:cursor-wait disabled:opacity-60"
+            title="Genera e scarica il canzoniere in PDF"
           >
-            <Download className="h-3.5 w-3.5" /> PDF
-          </a>
+            {exportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}{' '}
+            PDF
+          </button>
           <a
             href={api.getExportUrl(project.project_id, 'md', { notation, semitones, vocabMode })}
             className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
@@ -725,6 +784,37 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           }}
           onClose={() => setEditingChord(null)}
         />
+      )}
+
+      {/* Full-screen Semi-Transparent Grey Loading Overlay during On-Demand PDF Generation */}
+      {exportingPdf && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/70 backdrop-blur-[2px]"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-700/80 bg-[#171717] p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#FFD300]/15 text-[#FFD300]">
+              <Loader2 className="h-6 w-6 animate-spin" />
+            </div>
+            <p className="text-sm font-black tracking-tight text-white">
+              Generazione PDF in corso...
+            </p>
+            <p className="mt-1 truncate text-xs text-zinc-400">
+              {sheet.title} · {notation === 'it' ? 'Do-Re-Mi' : 'C-D-E'}
+              {semitones !== 0 ? ` (${semitones > 0 ? '+' : ''}${semitones} st)` : ''}
+            </p>
+            <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-[#FFD300] transition-all duration-150 ease-out"
+                style={{ width: `${Math.round(pdfProgress)}%` }}
+              />
+            </div>
+            <p className="mt-2 font-mono text-[11px] font-bold text-[#FFD300]">
+              {Math.round(pdfProgress)}%
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

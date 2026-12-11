@@ -423,18 +423,15 @@ class PipelineJobManager:
                 job_id,
                 phase="structure",
                 progress=0.88,
-                message="Fase 5/5 — Allineamento Sillabe, Struttura & Esportazione...",
+                message="Fase 5/5 — Allineamento Sillabe & Struttura Canzoniere...",
                 log_line=(
                     f"✓ Testo ({transcript.lyrics_source.upper()}, lingua={transcript.language.upper()}): "
                     f"{len(transcript.words)} parole ({time.perf_counter() - t0:.1f}s)"
                 ),
             )
 
-            # ── FASE 5: Alignment + Structure + Render + Persist Project ──
+            # ── FASE 5: Alignment + Structure + Persist Project (PDF/MD/CHO on-demand) ──
             from ghepensai.aggregator.aligner import AlignerConfig, ChordTextAligner
-            from ghepensai.aggregator.chordpro_renderer import ChordProRenderer
-            from ghepensai.aggregator.pdf_renderer import PDFRenderer
-            from ghepensai.aggregator.renderer import MarkdownRenderer
             from ghepensai.aggregator.structure import StructureConfig, StructureDetector
 
             aligner = ChordTextAligner(AlignerConfig(snap_tolerance_ms=snap_tolerance_ms))
@@ -467,13 +464,6 @@ class PipelineJobManager:
                 song_sheet=song_sheet,
             )
             self.store.save(project)
-
-            # Esportazioni pronte in output/
-            safe_stem = "".join(c if c.isalnum() or c in ("-", "_", " ") else "_" for c in title).strip() or project_id
-            out_dir = config.OUTPUT_DIR
-            MarkdownRenderer().save(song_sheet, out_dir / f"{safe_stem}.md")
-            PDFRenderer().render(song_sheet, out_dir / f"{safe_stem}.pdf")
-            ChordProRenderer().save(song_sheet, out_dir / f"{safe_stem}.cho")
 
             total_elapsed = time.perf_counter() - t_start
             self._update(

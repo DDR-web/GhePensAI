@@ -1254,3 +1254,93 @@ class TestV062Fixes:
         assert final_status["status"] == "cancelled"
         assert separate_called is False
         assert store.list_summaries() == []
+
+    def test_pipeline_does_not_generate_pdf_eagerly(self, tmp_path: Path):
+        """
+        Il PDF NON deve essere generato durante la generazione della canzone (Fase 5),
+        ma solo on-demand quando l'utente chiama GET /api/projects/{id}/export/pdf.
+        """
+        import time
+        from types import SimpleNamespace
+        from ghepensai.chord_detector.neural_btc import NeuralBTCResult
+        from ghepensai.model_manager import ModelManager
+        from ghepensai.models import SeparatedTracks
+        from ghepensai.server.app import create_app
+        from ghepensai.server.jobs import PipelineJobManager
+        from ghepensai.server.store import ProjectStore
+
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        jm = PipelineJobManager(store=store, model_manager=mm)
+        app = create_app(store=store, model_manager=mm, job_manager=jm, auto_shutdown=False)
+        client = TestClient(app)
+
+        wav_path = tmp_path / "lazy_pdf.wav"
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes((np.zeros(16000, dtype=np.int16)).tobytes())
+
+        fake_audio = SimpleNamespace(duration_seconds=10.0, sample_rate=44100, path=wav_path)
+        fake_tracks = SeparatedTracks(
+            vocals_path=str(wav_path),
+            accompaniment_path=str(wav_path),
+            sample_rate=44100,
+            duration_seconds=10.0,
+            source_path=str(wav_path),
+        )
+        fake_bpm = SimpleNamespace(bpm=120.0, beat_times=[0.0, 0.5, 1.0, 1.5], downbeat_times=[0.0])
+        fake_tl = ChordTimeline(
+            events=[ChordEvent(start_time=0.0, end_time=4.0, chord_label="Am", confidence=0.9)],
+            bpm=120.0,
+            estimated_key="Am",
+            duration_seconds=10.0,
+        )
+        fake_btc = NeuralBTCResult(timeline=fake_tl)
+        fake_tr = Transcript(
+            language="en",
+            language_probability=0.99,
+            words=[WordEvent(start_time=0.5, end_time=1.2, text="Hello", probability=0.95)],
+            raw_text="Hello",
+        )
+
+        with (
+            patch("ghepensai.separator.audio_io.load_audio", return_value=fake_audio),
+            patch(
+                "ghepensai.separator.roformer_adapter.SmartAudioSeparator.separate_for_songbook",
+                return_value=fake_tracks,
+            ),
+            patch("ghepensai.chord_detector.bpm.BPMAnalyzer.analyze", return_value=fake_bpm),
+            patch(
+                "ghepensai.chord_detector.neural_btc.NeuralBTCChordRecognizer.recognize_audio",
+                return_value=fake_btc,
+            ),
+            patch(
+                "ghepensai.transcriber.qwen_asr_adapter.transcribe_hybrid",
+                return_value=fake_tr,
+            ),
+            patch(
+                "ghepensai.aggregator.pdf_renderer.PDFRenderer.render",
+                side_effect=AssertionError("PDF deve essere generato solo on-demand!"),
+            ),
+        ):
+            job_id = jm.submit_analysis(audio_path=wav_path, title="Lazy PDF Song")
+            final_status = None
+            for _ in range(60):
+                st = jm.get_job(job_id)
+                if st and st["status"] in ("completed", "failed", "cancelled"):
+                    final_status = st
+                    break
+                time.sleep(0.05)
+
+        jm.shutdown()
+        assert final_status is not None and final_status["status"] == "completed", f"Job failed: {final_status}"
+        pid = final_status["project_id"]
+        assert pid is not None
+
+        # Ora richiediamo il PDF on-demand: deve generarlo al volo!
+        r_pdf = client.get(f"/api/projects/{pid}/export/pdf?notation=en&semitones=0&vocab_mode=full")
+        assert r_pdf.status_code == 200
+        assert r_pdf.headers["content-type"] == "application/pdf"
+        assert r_pdf.content.startswith(b"%PDF")
