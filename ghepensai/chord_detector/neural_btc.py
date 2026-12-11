@@ -24,6 +24,7 @@ from typing import Optional
 
 import numpy as np
 import torch
+from scipy.ndimage import percentile_filter
 from scipy.stats import pearsonr
 
 from ghepensai import config
@@ -300,12 +301,14 @@ class NeuralBTCChordRecognizer:
         downbeats_arr = np.asarray(downbeat_times, dtype=np.float64) if downbeat_times is not None and len(downbeat_times) > 0 else None
 
         # Durata minima adattiva al BPM (es. a 138 BPM 1 beat = 0.435s < 0.45s -> ~0.313s; a 96 BPM rimane 0.45s)
+        hop_sec = float(frame_times[1] - frame_times[0]) if n_frames > 1 else _BTC_FRAME_SEC
         effective_min_dur = min(
             float(min_chord_duration),
             max(0.24, 0.72 * 60.0 / max(float(bpm), 40.0)),
         )
 
-        # Attenuazione stato "N" (No-Chord) sui frame musicalmente attivi (es. riff distorti/palm-muted)
+        # Attenuazione stato "N" (No-Chord) sui frame musicalmente attivi (es. riff distorti/palm-muted
+        # e intro arpeggiati a bassa dinamica in brani metal) tramite soglia energetica locale (~20s),
         # lasciando intatti i veri silenzi e i test sintetici senza raw_cqt.
         n_state_indices = [
             idx for idx in range(n_states)
@@ -320,9 +323,17 @@ class NeuralBTCChordRecognizer:
             and n_state_indices
         ):
             frame_energy = np.exp(np.clip(raw_cqt[:, :n_frames], -20.0, 20.0)).mean(axis=0)
-            ref_energy = float(np.percentile(frame_energy, 75))
-            if ref_energy > 1e-5:
-                active_mask = frame_energy >= (ref_energy * 0.22)
+            global_p75 = float(np.percentile(frame_energy, 75))
+            if global_p75 > 1e-5:
+                win_frames = min(n_frames, max(24, int(round(20.0 / max(hop_sec, 0.01)))))
+                if n_frames >= 32:
+                    local_p75 = percentile_filter(
+                        frame_energy, percentile=75, size=win_frames, mode="nearest"
+                    )
+                else:
+                    local_p75 = np.full(n_frames, global_p75, dtype=np.float64)
+                local_thresh = np.maximum(local_p75 * 0.22, max(global_p75 * 0.035, 1e-4))
+                active_mask = frame_energy >= local_thresh
                 if np.any(active_mask):
                     decode_probs = frame_probs.astype(np.float64, copy=True)
                     decode_probs[np.ix_(active_mask, n_state_indices)] *= 0.18
@@ -336,6 +347,7 @@ class NeuralBTCChordRecognizer:
                 frame_times=frame_times,
                 beat_times=beats_arr,
                 downbeat_times=downbeats_arr,
+                label_map=label_map,
             )
         else:
             log_probs = np.log(np.clip(decode_probs, 1e-7, 1.0))
@@ -347,7 +359,6 @@ class NeuralBTCChordRecognizer:
             )
 
         # Run-length encoding con estrazione Top-3 candidati neurali per segmento
-        hop_sec = float(frame_times[1] - frame_times[0]) if n_frames > 1 else _BTC_FRAME_SEC
         events: list[ChordEvent] = []
         start_idx = 0
         for i in range(1, n_frames + 1):
@@ -458,6 +469,7 @@ class NeuralBTCChordRecognizer:
         frame_times: np.ndarray,
         beat_times: np.ndarray,
         downbeat_times: Optional[np.ndarray],
+        label_map: Optional[dict[int, str]] = None,
     ) -> np.ndarray:
         """
         Decodifica Viterbi Beat-Synchronous (SOTA per chitarre arpeggiate):
@@ -506,6 +518,38 @@ class NeuralBTCChordRecognizer:
                 beat_pen[b_idx] = 0.85
             elif len(half_bars) > 0 and float(np.min(np.abs(half_bars - t_b))) <= 0.16:
                 beat_pen[b_idx] = 2.1
+
+        # Rilassamento mirato su cambi netti di fondamentale sui battiti deboli
+        # (es. riff metal distorti a power chord E5->G5->F5 o cambi in doppio tempo),
+        # lasciando intatta la stabilità sugli arpeggi puliti dove la fondamentale precedente risuona.
+        if label_map:
+            state_root = np.full(n_states, -1, dtype=np.int32)
+            for s_idx in range(n_states):
+                lbl = harte_to_songbook(label_map.get(s_idx, "N"))
+                if lbl == "N":
+                    continue
+                base = lbl.split("/")[0]
+                root_s = base[:2] if len(base) >= 2 and base[1] in ("#", "b") else base[:1]
+                pc = _ROOT_TO_PC.get(root_s)
+                if pc is not None:
+                    state_root[s_idx] = pc
+
+            root_mass = np.zeros((n_beats, 12), dtype=np.float64)
+            for s_idx in range(n_states):
+                pc = int(state_root[s_idx])
+                if pc >= 0:
+                    root_mass[:, pc] += beat_probs[:, s_idx]
+
+            for b_idx in range(1, n_beats):
+                if beat_pen[b_idx] > 3.0:
+                    prev_top_r = int(np.argmax(root_mass[b_idx - 1]))
+                    top_r = int(np.argmax(root_mass[b_idx]))
+                    if (
+                        ((prev_top_r - top_r) % 12) not in {0, 3, 9}
+                        and root_mass[b_idx, top_r] >= 0.72
+                        and root_mass[b_idx - 1, top_r] < 0.25
+                    ):
+                        beat_pen[b_idx] = 2.4
 
         bp = np.zeros((n_beats, n_states), dtype=np.int32)
         dp = beat_logp[0].copy()
@@ -663,13 +707,27 @@ class NeuralBTCChordRecognizer:
         if len(events) < 2:
             return events
 
+        def _root_pc(lbl: str) -> Optional[int]:
+            base = lbl.split("/")[0]
+            root = base[:2] if len(base) >= 2 and base[1] in ("#", "b") else base[:1]
+            return _ROOT_TO_PC.get(root)
+
+        def _root_confidence(ev: ChordEvent) -> float:
+            ev_pc = _root_pc(ev.chord_label)
+            if ev_pc is None or not ev.candidates:
+                return ev.confidence
+            summed = sum(
+                c.confidence for c in ev.candidates if _root_pc(c.chord_label) == ev_pc
+            )
+            return min(1.0, max(ev.confidence, summed))
+
         cleaned: list[ChordEvent] = list(events)
         if len(cleaned) >= 3:
             idx = 0
             while idx < len(cleaned):
                 ev = cleaned[idx]
                 dur = ev.end_time - ev.start_time
-                if dur < max_transient_dur and ev.confidence < min_keep_conf and len(cleaned) >= 2:
+                if dur < max_transient_dur and _root_confidence(ev) < min_keep_conf and len(cleaned) >= 2:
                     prev_ev = cleaned[idx - 1] if idx > 0 else None
                     next_ev = cleaned[idx + 1] if idx + 1 < len(cleaned) else None
 
@@ -697,11 +755,6 @@ class NeuralBTCChordRecognizer:
         # Stadio 2: Arpeggio Passing-Note Tail Absorber
         if downbeat_times is not None and len(downbeat_times) > 0 and len(cleaned) >= 2:
             db_arr = np.asarray(downbeat_times, dtype=np.float64)
-
-            def _root_pc(lbl: str) -> Optional[int]:
-                base = lbl.split("/")[0]
-                root = base[:2] if len(base) >= 2 and base[1] in ("#", "b") else base[:1]
-                return _ROOT_TO_PC.get(root)
 
             idx = 1
             while idx < len(cleaned):

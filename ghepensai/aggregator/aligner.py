@@ -444,8 +444,10 @@ class ChordTextAligner:
                 seg_b = segments[next_s]
                 ov_a = max(0.0, min(ev.end_time, seg_a.end_time) - max(ev.start_time, seg_a.start_time))
                 ov_b = max(0.0, min(ev.end_time, seg_b.end_time) - max(ev.start_time, seg_b.start_time))
+                tail_in_a = seg_a.end_time - ev.start_time
+                post_a = max(0.0, ev.end_time - seg_a.end_time)
 
-                starts_near_tail_a = (seg_a.end_time - ev.start_time) <= 0.35
+                starts_near_tail_a = tail_in_a <= 0.35
                 seg_a_has_other = len(raw_per_seg[chosen]) > 1
                 late_in_a = (
                     seg_a_has_other
@@ -453,7 +455,26 @@ class ChordTextAligner:
                     and ev.start_time >= seg_a.start_time + seg_a.duration * 0.65
                 )
 
-                if (starts_near_tail_a and ov_b >= ov_a) or (late_in_a and ov_b > ov_a * 1.4):
+                # Anticipazione sul battere verso una nuova riga CANTATA (es. fine [Strumentale]/Ritornello -> Strofa):
+                # nel rock/pop la chitarra attacca spesso 1-2 battiti (<= 1.15s) prima dell'ingresso vocale.
+                # Non spostare mai un accordo da una riga cantata dentro uno [Strumentale].
+                downbeat_lead_into_sung = (
+                    not seg_b.is_instrumental
+                    and seg_a_has_other
+                    and 0.0 < tail_in_a <= 1.15
+                    and ov_b >= 0.35
+                    and (
+                        (seg_a.is_instrumental and ov_b >= ov_a * 0.85)
+                        or (ov_b >= ov_a)
+                        or (post_a >= ov_a * 1.35)
+                    )
+                )
+
+                if (
+                    (starts_near_tail_a and ov_b >= ov_a)
+                    or (late_in_a and ov_b > ov_a * 1.4)
+                    or downbeat_lead_into_sung
+                ):
                     chosen = next_s
                 else:
                     # L'accordo ha attaccato in seg_a: non passarlo ai segmenti successivi

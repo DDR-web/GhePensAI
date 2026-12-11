@@ -71,9 +71,11 @@ from __future__ import annotations
 
 import gc
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Generator, Optional
 
 from ghepensai import config
@@ -128,15 +130,12 @@ def _is_cuda_runtime_error(exc: BaseException) -> bool:
 #   cossa (cosa), dent (dentro), fò (fuori), nagòt (niente).
 
 MILANESE_INITIAL_PROMPT: str = (
-    "Testo di una canzone in italiano con espressioni dialettali lombarde e milanesi. "
-    "Non correggere o italianizzare le parole dialettali. "
-    "Trascrivi esattamente come viene cantato. "
-    "Esempi di parole dialettali attese: minga, l'è, gh'è, andà, vardà, savé, "
-    "parché, cossa, nagòt, dent, fò, trà, sü, giò, mì, tì, lü, lee. "
-    "Se il cantante dice 'minga' non scrivere 'mica'. "
-    "Se dice 'l'è' non scrivere 'è'. "
-    "Ignora i rumori strumentali di fondo."
+    "O mia bela Madunina, che te brillet de lontan, tüta d'ora e piscinina, ti te dominet Milan. "
+    "Dialett milanes, non tradurre: gh'è minga de andà via, l'è inscì, savé parché, "
+    "vardà dent e fò, cossa te voeuret, gh'hoo nagòt, sü e giò, mì, tì, lü, lee, semper insema."
 )
+
+_MILANESE_LANG_ALIASES: frozenset[str] = frozenset({"it-lmo", "lmo", "milanese", "lombardo"})
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +199,7 @@ class TranscriptConfig:
     # ── Trascrizione ──────────────────────────────────────────────────────
     language:     Optional[str] = config.WHISPER_LANGUAGE       # None = auto-detection multilingua
     initial_prompt: Optional[str] = None
+    dialect_glossary: Optional[str] = None
     beam_size:    int   = 5
     temperature:  float = 0.0
     condition_on_previous_text: bool = False
@@ -221,8 +221,26 @@ class TranscriptConfig:
     download_root: str = str(config.CACHE_DIR / "whisper")
 
     def __post_init__(self) -> None:
-        if self.initial_prompt is None and self.language == "it":
+        raw_lang = (self.language or "").strip().lower()
+        if raw_lang in _MILANESE_LANG_ALIASES:
+            self.language = "it"
+            if self.initial_prompt is None:
+                self.initial_prompt = MILANESE_INITIAL_PROMPT
+        elif self.initial_prompt is None and self.language == "it":
             self.initial_prompt = MILANESE_INITIAL_PROMPT
+
+        if self.dialect_glossary and self.dialect_glossary.strip():
+            terms = [
+                p.strip()
+                for p in re.split(r"[\n,;]+", self.dialect_glossary)
+                if p.strip()
+            ]
+            if terms:
+                clean_gloss = ", ".join(terms)
+                if self.initial_prompt:
+                    self.initial_prompt = f"{self.initial_prompt} {clean_gloss}".strip()
+                else:
+                    self.initial_prompt = clean_gloss
 
     @property
     def model_size(self) -> str:
@@ -371,37 +389,196 @@ class WhisperTranscriber:
             raw_text=raw_text,
         )
 
+    def _detect_vocal_islands(self, vocals_path: Path):
+        """
+        Esegue Silero VAD sulla traccia vocale (> 35s) e raggruppa i segmenti parlati/cantati
+        in 'isole vocali' separate ogni volta che c'è uno stacco strumentale >= 3.5s
+        oppure quando il blocco raggiunge 28s (evitando lo stitching cieco di faster-whisper
+        che può far saltare intere strofe dopo assoli lunghi o teletrasportare parole).
+        """
+        if not self.cfg.vad_filter:
+            return None
+        try:
+            import librosa
+            import numpy as np
+            import soundfile as sf
+            from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+            sf_info = sf.info(str(vocals_path))
+            total_dur = float(sf_info.duration)
+            if total_dur <= 35.0:
+                return None
+
+            sig, sr = sf.read(str(vocals_path), dtype="float32", always_2d=True)
+            mono = sig.mean(axis=1) if sig.shape[1] > 1 else sig[:, 0]
+            if len(mono) == 0:
+                return None
+            if sr != 16000:
+                y16 = librosa.resample(mono, orig_sr=sr, target_sr=16000).astype(np.float32)
+            else:
+                y16 = mono.astype(np.float32, copy=False)
+
+            raw_chunks = get_speech_timestamps(
+                y16,
+                VadOptions(
+                    threshold=0.35,
+                    min_silence_duration_ms=self.cfg.vad_min_silence_ms,
+                    speech_pad_ms=self.cfg.vad_speech_pad_ms,
+                ),
+            )
+            if not raw_chunks:
+                return None
+
+            # Raggruppa chunk vicini in isole vocali (split su pause >= 3.5s o blocco > 28s)
+            islands: list[list[float]] = []
+            for ch in raw_chunks:
+                c_start = float(ch["start"]) / 16000.0
+                c_end = float(ch["end"]) / 16000.0
+                if not islands:
+                    islands.append([c_start, c_end])
+                else:
+                    cur_start, cur_end = islands[-1]
+                    if (c_start - cur_end) >= 3.5 or (c_end - cur_start) > 28.0:
+                        islands.append([c_start, c_end])
+                    else:
+                        islands[-1][1] = max(cur_end, c_end)
+
+            if len(islands) < 2:
+                return None
+
+            # Piccolo margine non-sovrapposto (0.25s) per non tagliare attacchi consonantici
+            padded: list[tuple[float, float]] = []
+            for idx, (s, e) in enumerate(islands):
+                lo = max(0.0, s - 0.25)
+                hi = min(total_dur, e + 0.25)
+                if idx > 0:
+                    prev_e = islands[idx - 1][1]
+                    lo = max(lo, 0.5 * (prev_e + s))
+                if idx + 1 < len(islands):
+                    next_s = islands[idx + 1][0]
+                    hi = min(hi, 0.5 * (e + next_s))
+                if hi - lo >= 0.15:
+                    padded.append((round(lo, 4), round(hi, 4)))
+
+            if len(padded) < 2:
+                return None
+            return y16, total_dur, padded
+        except Exception as exc:
+            logger.debug("Vocal-Island VAD saltato (uso percorso standard): %s", exc)
+            return None
+
     def _run_transcribe_once(self, vocals_path: Path):
         """
-        Esegue caricamento modello, invocazione `model.transcribe()`, consumo del
-        generator (dove CTranslate2 può caricare pigramente libcublas.so.12) ed
-        eventuale fallback automatico no-VAD.
+        Esegue caricamento modello, invocazione `model.transcribe()` (con Vocal-Island VAD
+        su tracce lunghe > 35s per evitare salti dopo gli assoli), consumo del generator
+        (dove CTranslate2 può caricare pigramente libcublas.so.12) ed eventuale fallback no-VAD.
         """
         model = self._get_model()
 
-        # ── Invocazione faster-whisper ─────────────────────────────────────
-        segments_generator, info = model.transcribe(
-            str(vocals_path),
-            language=self.cfg.language,
-            initial_prompt=self.cfg.initial_prompt,
-            word_timestamps=True,           # OBBLIGATORIO per l'allineatore
-            beam_size=self.cfg.beam_size,
-            temperature=self.cfg.temperature,
-            condition_on_previous_text=self.cfg.condition_on_previous_text,
-            # ── Filtri qualità segmento ────────────────────────────────────
-            no_speech_threshold=self.cfg.no_speech_threshold,
-            log_prob_threshold=self.cfg.log_prob_threshold,
-            compression_ratio_threshold=self.cfg.compression_ratio_threshold,
-            # ── VAD ───────────────────────────────────────────────────────
-            vad_filter=self.cfg.vad_filter,
-            vad_parameters={
-                "min_silence_duration_ms": self.cfg.vad_min_silence_ms,
-                "speech_pad_ms":           self.cfg.vad_speech_pad_ms,
-            },
-        )
+        island_data = self._detect_vocal_islands(vocals_path) if self.cfg.vad_filter else None
+        if island_data is not None:
+            y16, total_dur, islands = island_data
+            logger.info(
+                "Vocal-Island VAD: %d isole vocali rilevate su %.1fs (trascrizione indipendente per sezione).",
+                len(islands),
+                total_dur,
+            )
 
-        # ── Consumo del generator ──────────────────────────────────────────
-        words, raw_text = self._consume_segments(segments_generator)
+            detected_lang = self.cfg.language
+            detected_lang_prob = 1.0 if detected_lang else 0.0
+            island_results: dict[int, tuple[list[WordEvent], str]] = {}
+
+            def _transcribe_island(idx: int, lang_opt: Optional[str]):
+                t0_sec, t1_sec = islands[idx]
+                i0 = max(0, int(round(t0_sec * 16000)))
+                i1 = min(len(y16), int(round(t1_sec * 16000)))
+                clip16 = y16[i0:i1]
+                if len(clip16) < 1600:
+                    return [], "", None
+                segs_gen, seg_info = model.transcribe(
+                    clip16,
+                    language=lang_opt,
+                    initial_prompt=self.cfg.initial_prompt,
+                    word_timestamps=True,
+                    beam_size=self.cfg.beam_size,
+                    temperature=self.cfg.temperature,
+                    condition_on_previous_text=self.cfg.condition_on_previous_text,
+                    no_speech_threshold=self.cfg.no_speech_threshold,
+                    log_prob_threshold=self.cfg.log_prob_threshold,
+                    compression_ratio_threshold=self.cfg.compression_ratio_threshold,
+                    vad_filter=False,
+                )
+                isl_words, isl_text = self._consume_segments(segs_gen)
+                shifted = [
+                    WordEvent(
+                        start_time=round(w.start_time + t0_sec, 4),
+                        end_time=round(w.end_time + t0_sec, 4),
+                        text=w.text,
+                        probability=w.probability,
+                    )
+                    for w in isl_words
+                ]
+                return shifted, isl_text, seg_info
+
+            # Se auto-detection, blocca la lingua sull'isola vocale più lunga per coerenza
+            if detected_lang is None:
+                probe_idx = max(range(len(islands)), key=lambda i: islands[i][1] - islands[i][0])
+                p_words, p_text, p_info = _transcribe_island(probe_idx, None)
+                island_results[probe_idx] = (p_words, p_text)
+                if p_info is not None:
+                    detected_lang = getattr(p_info, "language", None) or "en"
+                    detected_lang_prob = float(getattr(p_info, "language_probability", 0.0))
+
+            all_words: list[WordEvent] = []
+            all_texts: list[str] = []
+            for idx in range(len(islands)):
+                if idx in island_results:
+                    isl_words, isl_text = island_results[idx]
+                else:
+                    isl_words, isl_text, seg_info = _transcribe_island(idx, detected_lang)
+                    if detected_lang is None and seg_info is not None:
+                        detected_lang = getattr(seg_info, "language", None)
+                        detected_lang_prob = float(getattr(seg_info, "language_probability", 0.0))
+                all_words.extend(isl_words)
+                if isl_text:
+                    all_texts.append(isl_text)
+
+            all_words, n_loop_removed = self._filter_hallucination_loops(all_words)
+            if n_loop_removed > 0:
+                raw_text = " ".join(w.text for w in all_words)
+            else:
+                raw_text = " ".join(all_texts) if all_texts else " ".join(w.text for w in all_words)
+
+            words = all_words
+            info = SimpleNamespace(
+                language=detected_lang or "en",
+                language_probability=detected_lang_prob,
+                duration=total_dur,
+            )
+        else:
+            # ── Invocazione faster-whisper (percorso standard) ─────────────
+            segments_generator, info = model.transcribe(
+                str(vocals_path),
+                language=self.cfg.language,
+                initial_prompt=self.cfg.initial_prompt,
+                word_timestamps=True,           # OBBLIGATORIO per l'allineatore
+                beam_size=self.cfg.beam_size,
+                temperature=self.cfg.temperature,
+                condition_on_previous_text=self.cfg.condition_on_previous_text,
+                # ── Filtri qualità segmento ────────────────────────────────
+                no_speech_threshold=self.cfg.no_speech_threshold,
+                log_prob_threshold=self.cfg.log_prob_threshold,
+                compression_ratio_threshold=self.cfg.compression_ratio_threshold,
+                # ── VAD ───────────────────────────────────────────────────
+                vad_filter=self.cfg.vad_filter,
+                vad_parameters={
+                    "min_silence_duration_ms": self.cfg.vad_min_silence_ms,
+                    "speech_pad_ms":           self.cfg.vad_speech_pad_ms,
+                },
+            )
+
+            # ── Consumo del generator ──────────────────────────────────────
+            words, raw_text = self._consume_segments(segments_generator)
 
         # ── Controllo Fallback VAD automatico ──────────────────────────────
         # Se il VAD era attivo, la canzone dura più di 120 secondi e Whisper
@@ -707,8 +884,10 @@ class WhisperTranscriber:
         )
 
         # 3. Normalizzazione trattini multipli → trattino singolo
-        import re
         cleaned = re.sub(r"-{2,}", "-", cleaned)
+
+        # 3b. Limita lettere ripetute patologicamente (es. "meeeeeeeee..." su note tenute -> "mee")
+        cleaned = re.sub(r"([A-Za-zÀ-ÿ])\1{3,}", r"\1\1", cleaned)
 
         # 4. Scarta stringhe che sono solo punteggiatura o simboli
         if cleaned and not any(ch.isalpha() or ch.isdigit() for ch in cleaned):
@@ -729,6 +908,7 @@ def transcribe_vocals(
     vad_filter: bool = True,
     min_word_probability: float = 0.10,
     condition_on_previous_text: bool = False,
+    dialect_glossary: Optional[str] = None,
 ) -> Transcript:
     """
     Entry point semplificato per la trascrizione vocale (v3.0).
@@ -739,12 +919,12 @@ def transcribe_vocals(
     """
     cfg = TranscriptConfig(
         language=language,
+        initial_prompt=initial_prompt,
+        dialect_glossary=dialect_glossary,
         vad_filter=vad_filter,
         min_word_probability=min_word_probability,
         condition_on_previous_text=condition_on_previous_text,
     )
-    if initial_prompt is not None:
-        cfg.initial_prompt = initial_prompt
 
     transcriber = WhisperTranscriber(cfg)
     try:

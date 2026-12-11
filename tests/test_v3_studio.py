@@ -974,3 +974,196 @@ class TestV062Fixes:
         )
         labels_fast = [ev.chord_label for ev in tl_fast.events]
         assert "E" in labels_fast, f"Accordo 1-beat a 138 BPM perso: {tl_fast.events}"
+
+    def test_whisper_vocal_island_vad_preserves_late_metal_verse(self, tmp_path: Path):
+        """
+        Con Vocal-Island VAD su tracce lunghe con assoli (es. Metallica - One),
+        ogni isola vocale viene trascritta separatamente con vad_filter=False e
+        timestamp traslati correttamente: nessuna strofa finale viene saltata.
+        """
+        from types import SimpleNamespace
+        from ghepensai.transcriber.whisper_adapter import TranscriptConfig, WhisperTranscriber
+
+        wav_path = tmp_path / "one_vocals.wav"
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes((np.zeros(16000, dtype=np.int16)).tobytes())
+
+        y16 = np.zeros(110 * 16000, dtype=np.float32)
+        islands = [(14.0, 40.0), (75.0, 102.0)]
+        calls: list[dict] = []
+
+        class IslandFakeModel:
+            def transcribe(self, audio_in, **kwargs):
+                calls.append(dict(kwargs))
+                idx = len(calls)
+                text_w = " Darkness" if idx == 1 else " Remember"
+                w = SimpleNamespace(start=1.0, end=1.6, word=text_w, probability=0.95)
+                seg = SimpleNamespace(start=1.0, end=1.6, text=text_w, words=[w])
+                info = SimpleNamespace(language="en", language_probability=0.99, duration=27.0)
+                return iter([seg]), info
+
+        cfg = TranscriptConfig(device="cpu", compute_type="int8", language=None, vad_filter=True)
+        transcriber = WhisperTranscriber(cfg)
+        with (
+            patch.object(WhisperTranscriber, "_load_model", return_value=IslandFakeModel()),
+            patch.object(
+                WhisperTranscriber,
+                "_detect_vocal_islands",
+                return_value=(y16, 110.0, islands),
+            ),
+        ):
+            tr = transcriber.transcribe(wav_path)
+
+        assert len(calls) == 2
+        assert all(c["vad_filter"] is False for c in calls)
+        # La seconda isola (27s) viene sondata per prima per bloccare language='en',
+        # poi l'output finale è in ordine cronologico con offset +14.0 e +75.0!
+        assert [w.text for w in tr.words] == ["Remember", "Darkness"]
+        assert tr.words[0].start_time == pytest.approx(15.0, abs=0.05)
+        assert tr.words[1].start_time == pytest.approx(76.0, abs=0.05)
+
+    def test_aligner_downbeat_anticipation_moves_opening_chord_into_next_section(self):
+        """
+        1) Un accordo sul battere alla fine di [Strumentale] (es. Bm 152.80-154.63) prima di
+           Strofa 2 (153.60-159.26) deve spostarsi su Strofa 2 a colonna 0, non restare sullo [Strumentale].
+        2) Un accordo sul battere alla fine di Ritornello che attraversa una pausa respiro di 1.0s
+           verso la Strofa successiva deve spostarsi sulla Strofa.
+        """
+        from ghepensai.aggregator.aligner import AlignerConfig
+
+        # Caso 1: [Strumentale] (139.58 - 153.60) -> Strofa 2 (153.60 - 159.26)
+        words = [
+            WordEvent(start_time=138.0, end_time=139.58, text="wake"),
+            WordEvent(start_time=153.60, end_time=155.00, text="Back"),
+            WordEvent(start_time=155.10, end_time=159.26, text="in the womb"),
+        ]
+        timeline = ChordTimeline(
+            events=[
+                ChordEvent(start_time=138.0, end_time=140.3, chord_label="D", confidence=0.9),
+                ChordEvent(start_time=140.3, end_time=152.80, chord_label="Em", confidence=0.9),
+                ChordEvent(start_time=152.80, end_time=154.63, chord_label="Bm", confidence=0.9),
+                ChordEvent(start_time=154.63, end_time=159.26, chord_label="Gmaj7", confidence=0.9),
+            ],
+            bpm=115.0,
+            estimated_key="Em",
+            duration_seconds=160.0,
+        )
+        tr = Transcript(language="en", words=words, raw_text="wake Back in the womb")
+        lines = ChordTextAligner(AlignerConfig(min_instrumental_gap=5.0, beat_quantize=False)).align(timeline, tr)
+
+        inst_line = [ln for ln in lines if "[Strumentale]" in ln.line_text][0]
+        verse2_line = [ln for ln in lines if "Back" in ln.line_text][0]
+        assert "Bm" not in inst_line.chords_above
+        assert verse2_line.chords_above[0] == "Bm"
+        assert verse2_line.chord_positions[0] == 0
+
+        # Caso 2: Ritornello (0.0 - 4.0) -> pausa 1.0s -> Strofa (5.0 - 9.0) con Am (3.4 - 6.0)
+        words2 = [
+            WordEvent(start_time=0.0, end_time=2.0, text="Dream"),
+            WordEvent(start_time=2.1, end_time=4.0, text="Californication"),
+            WordEvent(start_time=5.0, end_time=7.0, text="Space"),
+            WordEvent(start_time=7.1, end_time=9.0, text="frontier"),
+        ]
+        tl2 = ChordTimeline(
+            events=[
+                ChordEvent(start_time=0.0, end_time=3.4, chord_label="Dm", confidence=0.9),
+                ChordEvent(start_time=3.4, end_time=6.0, chord_label="Am", confidence=0.9),
+                ChordEvent(start_time=6.0, end_time=9.0, chord_label="F", confidence=0.9),
+            ],
+            bpm=96.0,
+            estimated_key="Am",
+            duration_seconds=9.0,
+        )
+        tr2 = Transcript(language="en", words=words2, raw_text="Dream Californication Space frontier")
+        lines2 = ChordTextAligner(AlignerConfig(gap_threshold=0.8, min_instrumental_gap=5.0, beat_quantize=False)).align(tl2, tr2)
+        assert len(lines2) == 2
+        assert "Am" not in lines2[0].chords_above
+        assert lines2[1].chords_above[0] == "Am"
+
+    def test_neural_btc_local_energy_quiet_intro_and_root_aware_metal_smoothing(self):
+        """
+        1) In un brano con enorme dinamica (intro pulito E=0.027 vs metal E=0.45), la soglia
+           energetica locale deve recuperare l'arpeggio iniziale Bm7 lasciando 'N' il rumore puro (N=0.99).
+        2) _smooth_transient_chords deve preservare un power chord breve (0.42s) con probabilità
+           divisa su E (0.35) + Em (0.28) = 0.63 >= 0.58, assorbendo invece un glitch a bassa confidenza.
+        """
+        rec = NeuralBTCChordRecognizer(device="cpu")
+        label_map = {0: "B:min7", 1: "B:min", 2: "E:maj", 3: "N"}
+        hop = 0.10
+
+        # 20 frame rumore puro (2s, N=0.99) + 180 frame arpeggio quieto (18s, E=0.027) + 200 frame metal forte (20s, E=0.45)
+        n_frames = 400
+        frame_times = np.arange(n_frames, dtype=np.float32) * hop
+        frame_probs = np.zeros((n_frames, 4), dtype=np.float32)
+        frame_probs[:20, 3] = 0.99
+        frame_probs[:20, 0] = 0.01
+        frame_probs[20:200, 3] = 0.58
+        frame_probs[20:200, 0] = 0.25  # Bm7
+        frame_probs[20:200, 1] = 0.17  # Bm
+        frame_probs[200:, 2] = 0.90    # E
+        frame_probs[200:, 3] = 0.10
+
+        raw_cqt = np.full((144, n_frames), -3.6, dtype=np.float32)  # exp(-3.6) = 0.0273
+        raw_cqt[:, 200:] = -0.8                                      # exp(-0.8) = 0.449
+
+        tl = rec.decode_probabilities(
+            frame_probs=frame_probs,
+            frame_times=frame_times,
+            raw_cqt=raw_cqt,
+            idx_to_chord=label_map,
+            bpm=115.0,
+            enable_slash_chords=False,
+        )
+        labels = [ev.chord_label for ev in tl.events]
+        assert any(lbl.startswith("Bm") for lbl in labels), f"Intro quieto Bm perso: {tl.events}"
+        assert tl.events[0].start_time >= 1.8, f"Rumore iniziale non doveva emettere accordi: {tl.events}"
+
+        # Test _smooth_transient_chords root-aware confidence
+        ev_prev = ChordEvent(start_time=0.0, end_time=1.0, chord_label="A", confidence=0.85, candidates=[ChordCandidate(chord_label="A", confidence=0.85)])
+        ev_power = ChordEvent(
+            start_time=1.0,
+            end_time=1.42,
+            chord_label="E",
+            confidence=0.35,
+            candidates=[
+                ChordCandidate(chord_label="E", confidence=0.35),
+                ChordCandidate(chord_label="Em", confidence=0.28),
+            ],
+        )
+        ev_next = ChordEvent(start_time=1.42, end_time=2.5, chord_label="A", confidence=0.85, candidates=[ChordCandidate(chord_label="A", confidence=0.85)])
+        smoothed_power = NeuralBTCChordRecognizer._smooth_transient_chords([ev_prev, ev_power, ev_next])
+        assert [e.chord_label for e in smoothed_power] == ["A", "E", "A"]
+
+        ev_glitch = ChordEvent(
+            start_time=1.0,
+            end_time=1.35,
+            chord_label="D",
+            confidence=0.25,
+            candidates=[
+                ChordCandidate(chord_label="D", confidence=0.25),
+                ChordCandidate(chord_label="A", confidence=0.45),
+            ],
+        )
+        smoothed_glitch = NeuralBTCChordRecognizer._smooth_transient_chords([ev_prev, ev_glitch, ev_next])
+        assert [e.chord_label for e in smoothed_glitch] == ["A", "A"]
+
+    def test_milanese_preset_it_lmo_and_dialect_glossary(self):
+        """
+        Il preset 'it-lmo' deve normalizzare la lingua Whisper a 'it' e iniettare sia il prompt
+        milanese naturale sia le parole del glossario dialettale personalizzato.
+        """
+        from ghepensai.transcriber.whisper_adapter import MILANESE_INITIAL_PROMPT, TranscriptConfig
+
+        cfg = TranscriptConfig(language="it-lmo", dialect_glossary="Madunina, scarpinocc\nBrogoconmax")
+        assert cfg.language == "it"
+        assert cfg.initial_prompt is not None
+        assert MILANESE_INITIAL_PROMPT in cfg.initial_prompt
+        assert "Madunina, scarpinocc, Brogoconmax" in cfg.initial_prompt
+
+        from ghepensai.transcriber.whisper_adapter import WhisperTranscriber
+        assert WhisperTranscriber._clean_word_text("meeeeeeeeeeeeee") == "mee"
+        assert WhisperTranscriber._clean_word_text("free") == "free"
+        assert WhisperTranscriber._clean_word_text("tutto") == "tutto"

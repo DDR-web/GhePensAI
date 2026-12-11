@@ -66,6 +66,7 @@ export const api = {
     chordVocabMode: VocabMode;
     snapToleranceMs: number;
     customLyrics?: string;
+    dialectGlossary?: string;
     useLrclib: boolean;
     asrEngine?: AsrEngine;
   }): Promise<{ job_id: string; project_id: string }> {
@@ -77,6 +78,7 @@ export const api = {
     fd.append('chord_vocab_mode', params.chordVocabMode);
     fd.append('snap_tolerance_ms', String(params.snapToleranceMs));
     if (params.customLyrics?.trim()) fd.append('custom_lyrics', params.customLyrics.trim());
+    if (params.dialectGlossary?.trim()) fd.append('dialect_glossary', params.dialectGlossary.trim());
     fd.append('use_lrclib', String(params.useLrclib));
     if (params.asrEngine) fd.append('asr_engine', params.asrEngine);
 

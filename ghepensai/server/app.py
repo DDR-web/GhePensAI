@@ -490,6 +490,7 @@ def create_app(
         chord_vocab_mode: str = Form("full"),
         snap_tolerance_ms: int = Form(config.SNAP_TOLERANCE_MS),
         custom_lyrics: Optional[str] = Form(None),
+        dialect_glossary: Optional[str] = Form(None),
         use_lrclib: bool = Form(False),
         asr_engine: Optional[str] = Form(None),
     ) -> dict:
@@ -525,6 +526,7 @@ def create_app(
             chord_vocab_mode=chord_vocab_mode,
             snap_tolerance_ms=snap_tolerance_ms,
             custom_lyrics=custom_lyrics,
+            dialect_glossary=dialect_glossary,
             use_lrclib=use_lrclib,
             asr_engine=asr_engine,
             project_id=project_id,

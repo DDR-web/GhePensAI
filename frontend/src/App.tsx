@@ -41,6 +41,7 @@ import { SongbookCanvas } from './components/SongbookCanvas';
 const LANGUAGES = [
   { code: 'auto', label: 'Auto-Detection (Qualsiasi Lingua)' },
   { code: 'it', label: 'Italiano' },
+  { code: 'it-lmo', label: 'Italiano / Milanese (Lombardo)' },
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Español' },
   { code: 'fr', label: 'Français' },
@@ -75,6 +76,7 @@ export default function App() {
   const [asrEngine, setAsrEngine] = useState<AsrEngine>('whisper');
   const [snapMs, setSnapMs] = useState(140);
   const [preLyrics, setPreLyrics] = useState('');
+  const [dialectGlossary, setDialectGlossary] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -401,6 +403,7 @@ export default function App() {
       chordVocabMode: vocabMode,
       snapToleranceMs: snapMs,
       customLyrics: preLyrics.trim() || undefined,
+      dialectGlossary: dialectGlossary.trim() || undefined,
       useLrclib: false, // 100% locale di default
       asrEngine,
     });
@@ -674,6 +677,20 @@ export default function App() {
                     </div>
                   </div>
 
+                  {language === 'it-lmo' && (
+                    <div className="rounded-xl border border-[#FFD300]/30 bg-[#FFD300]/5 p-2.5">
+                      <label className="mb-1 block text-[11px] font-semibold text-[#FFD300]">
+                        Glossario dialettale / parole chiave (opzionale)
+                      </label>
+                      <input
+                        value={dialectGlossary}
+                        onChange={(e) => setDialectGlossary(e.target.value)}
+                        placeholder="es. Madunina, minga, nagòt, piscinina, scarpinocc..."
+                        className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                      />
+                    </div>
+                  )}
+
                   <button
                     onClick={() => setShowAdvanced((v) => !v)}
                     className="flex w-full items-center justify-between pt-1 text-[11px] font-semibold text-zinc-400 hover:text-white"
@@ -710,6 +727,17 @@ export default function App() {
                           value={snapMs}
                           onChange={(e) => setSnapMs(Number(e.target.value))}
                           className="w-full accent-[#FFD300]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-zinc-400">
+                          Glossario dialettale / nomi propri (opzionale):
+                        </label>
+                        <input
+                          value={dialectGlossary}
+                          onChange={(e) => setDialectGlossary(e.target.value)}
+                          placeholder="es. Madunina, minga, nagòt, scarpinocc..."
+                          className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
                         />
                       </div>
                       <div>

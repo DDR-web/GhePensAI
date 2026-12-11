@@ -779,6 +779,7 @@ def transcribe_hybrid(
     duration_seconds: Optional[float] = None,
     language: Optional[str] = None,
     initial_prompt: Optional[str] = None,
+    dialect_glossary: Optional[str] = None,
     vad_filter: bool = True,
     custom_lyrics: Optional[str] = None,
     enable_lrclib: bool = config.LYRICS_LOOKUP_ENABLED,
@@ -822,12 +823,17 @@ def transcribe_hybrid(
 
     asr_transcript: Optional[Transcript] = None
     use_qwen = engine in ("qwen3", "hybrid")
+    align_lang = (
+        "it"
+        if (language or "").strip().lower() in ("it-lmo", "lmo", "milanese", "lombardo")
+        else language
+    )
 
     if use_qwen:
         qwen_adapter = Qwen3ASRAdapter(tier=tier)
         try:
             if fetched and not fetched.is_empty:
-                iso_lang = detect_language_from_text(fetched.plain_lyrics, explicit_lang=language)
+                iso_lang = detect_language_from_text(fetched.plain_lyrics, explicit_lang=align_lang)
                 if iso_lang in _FORCED_ALIGNER_LANGS:
                     aligned_words = qwen_adapter.align_text_to_audio(
                         vocals_path=vocals_path,
@@ -842,7 +848,7 @@ def transcribe_hybrid(
                             raw_text=fetched.plain_lyrics,
                             lyrics_source=fetched.source,
                         )
-            asr_transcript = qwen_adapter.transcribe(vocals_path, language=language)
+            asr_transcript = qwen_adapter.transcribe(vocals_path, language=align_lang)
         except Exception as exc:
             logger.warning(
                 "Qwen3-ASR non disponibile o fallito (%s), fallback a faster-whisper.", exc
@@ -852,12 +858,15 @@ def transcribe_hybrid(
 
     if asr_transcript is None:
         # Fallback Whisper — PASSA `language` REALE (None = auto-detection, MAI `language or "it"`!)
-        asr_transcript = transcribe_vocals(
+        whisper_kwargs: dict = dict(
             vocals_path=vocals_path,
             initial_prompt=initial_prompt,
             language=language,
             vad_filter=vad_filter,
         )
+        if dialect_glossary:
+            whisper_kwargs["dialect_glossary"] = dialect_glossary
+        asr_transcript = transcribe_vocals(**whisper_kwargs)
 
     if fetched is not None and not fetched.is_empty:
         if fetched.is_synced:

@@ -150,6 +150,7 @@ class PipelineJobManager:
         chord_vocab_mode: str = "full",
         snap_tolerance_ms: int = config.SNAP_TOLERANCE_MS,
         custom_lyrics: Optional[str] = None,
+        dialect_glossary: Optional[str] = None,
         use_lrclib: bool = False,
         asr_engine: Optional[str] = None,
         project_id: Optional[str] = None,
@@ -178,6 +179,7 @@ class PipelineJobManager:
             chord_vocab_mode=chord_vocab_mode,
             snap_tolerance_ms=snap_tolerance_ms,
             custom_lyrics=custom_lyrics,
+            dialect_glossary=dialect_glossary,
             use_lrclib=use_lrclib,
             asr_engine=asr_engine,
         )
@@ -240,7 +242,8 @@ class PipelineJobManager:
         chord_vocab_mode: str,
         snap_tolerance_ms: int,
         custom_lyrics: Optional[str],
-        use_lrclib: bool,
+        dialect_glossary: Optional[str] = None,
+        use_lrclib: bool = False,
         asr_engine: Optional[str] = None,
     ) -> None:
         t_start = time.perf_counter()
@@ -348,6 +351,7 @@ class PipelineJobManager:
                 language=language,
                 enable_lrclib=use_lrclib,
                 custom_lyrics=custom_lyrics,
+                dialect_glossary=dialect_glossary,
                 engine=resolved_asr,
                 tier=resolved_tier,
             )
