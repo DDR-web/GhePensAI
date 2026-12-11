@@ -1344,3 +1344,162 @@ class TestV062Fixes:
         assert r_pdf.status_code == 200
         assert r_pdf.headers["content-type"] == "application/pdf"
         assert r_pdf.content.startswith(b"%PDF")
+
+
+# ===========================================================================
+# 10. Auto-Updater GitHub (v0.6.3-beta)
+# ===========================================================================
+
+
+class TestV063AutoUpdater:
+    def test_version_parsing_and_comparison(self):
+        from ghepensai.updater import is_newer_version, parse_version
+
+        assert parse_version("v0.6.3-beta") > parse_version("v0.6.2-beta")
+        assert is_newer_version("v0.6.3-beta", "v0.6.2-beta") is True
+        assert is_newer_version("v0.6.3", "v0.6.3-beta") is True
+        assert is_newer_version("v1.0.0", "v0.6.3-beta") is True
+        assert is_newer_version("v0.6.3-rc1", "v0.6.3-beta") is True
+        assert is_newer_version("v0.6.3-beta", "v0.6.3-beta") is False
+        assert is_newer_version("v0.6.2-beta", "v0.6.3-beta") is False
+
+    def test_check_for_updates_online_offline_and_disabled(self, tmp_path: Path, monkeypatch):
+        import io
+        import json
+        import urllib.error
+        from ghepensai.updater import check_for_updates, clear_update_cache
+
+        clear_update_cache()
+
+        # 1) Disabilitato via env
+        monkeypatch.setenv("GHEPENSAI_NO_UPDATE_CHECK", "1")
+        res_off = check_for_updates(current_version="v0.6.3-beta", repo_root=tmp_path, force=True)
+        assert res_off["enabled"] is False
+        assert res_off["update_available"] is False
+        monkeypatch.delenv("GHEPENSAI_NO_UPDATE_CHECK", raising=False)
+
+        # 2) Modalità offline (URLError): nessun crash, offline=True
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
+            res_net = check_for_updates(current_version="v0.6.3-beta", repo_root=tmp_path, force=True)
+        assert res_net["offline"] is True
+        assert res_net["update_available"] is False
+
+        # 3) Nuova pre-release su GitHub rilevata correttamente
+        fake_releases = [
+            {
+                "tag_name": "v0.6.4-beta",
+                "name": "GhePensAI Studio v0.6.4-beta",
+                "body": "- Nuovo miglioramento fantastico",
+                "html_url": "https://github.com/DDR-web/GhePensAI/releases/tag/v0.6.4-beta",
+                "published_at": "2026-12-15T10:00:00Z",
+                "prerelease": True,
+                "draft": False,
+            },
+            {
+                "tag_name": "v0.6.2-beta",
+                "name": "Old",
+                "body": "",
+                "prerelease": True,
+                "draft": False,
+            },
+        ]
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+
+        with (
+            patch("urllib.request.urlopen", return_value=_FakeResp(json.dumps(fake_releases).encode("utf-8"))),
+            patch("ghepensai.updater._inspect_git_repo", return_value=(True, None)),
+        ):
+            res_new = check_for_updates(current_version="v0.6.3-beta", repo_root=tmp_path, force=True)
+
+        assert res_new["offline"] is False
+        assert res_new["update_available"] is True
+        assert res_new["latest_version"] == "v0.6.4-beta"
+        assert res_new["can_auto_update"] is True
+        assert "Nuovo miglioramento" in res_new["release_notes"]
+
+    def test_extract_safe_new_deps_never_touches_torch_and_blocks_dirty_repo(self, tmp_path: Path):
+        from ghepensai.updater import _extract_safe_new_deps, apply_update
+
+        old_deps = ["fastapi>=0.115.0", "torch>=2.1.0"]
+        new_deps = [
+            "fastapi>=0.115.0",
+            "torch>=2.6.0",
+            "torchaudio>=2.6.0",
+            "nvidia-cublas-cu12>=12.4",
+            "rocm-sdk>=7.0",
+            "httpx>=0.27.0",
+        ]
+        safe = _extract_safe_new_deps(old_deps, new_deps)
+        assert safe == ["httpx>=0.27.0"]
+
+        # Repository non-Git o sporco deve essere rifiutato prima di lanciare git pull
+        with pytest.raises(RuntimeError):
+            apply_update(repo_root=tmp_path)
+
+    def test_updater_api_endpoints_and_active_job_guard(self, tmp_path: Path):
+        from ghepensai.model_manager import ModelManager
+        from ghepensai.server.app import create_app
+        from ghepensai.server.jobs import JobStatus, PipelineJobManager
+        from ghepensai.server.store import ProjectStore
+
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        jm = PipelineJobManager(store=store, model_manager=mm)
+        restarted: list[bool] = []
+        app = create_app(
+            store=store,
+            model_manager=mm,
+            job_manager=jm,
+            auto_shutdown=False,
+            on_restart=lambda: restarted.append(True),
+        )
+        client = TestClient(app)
+
+        fake_check = {
+            "enabled": True,
+            "offline": False,
+            "current_version": "v0.6.3-beta",
+            "latest_version": "v0.6.4-beta",
+            "update_available": True,
+            "release_name": "v0.6.4-beta",
+            "release_notes": "Bugfix",
+            "release_url": "https://github.com/DDR-web/GhePensAI/releases",
+            "published_at": "",
+            "is_prerelease": True,
+            "can_auto_update": True,
+            "cannot_update_reason": None,
+        }
+        with patch("ghepensai.server.app.check_for_updates", return_value=fake_check):
+            rc = client.get("/api/system/update-check?force=true")
+            assert rc.status_code == 200
+            assert rc.json()["update_available"] is True
+
+        # Con un job attivo, POST /api/system/update-apply deve rispondere 409 Conflict
+        jm._jobs["busy_1"] = JobStatus(job_id="busy_1", kind="analyze", status="running")
+        r409 = client.post("/api/system/update-apply")
+        assert r409.status_code == 409
+        assert restarted == []
+
+        # Con nessun job attivo, esegue apply_update e invoca on_restart
+        jm._jobs["busy_1"].status = "completed"
+        fake_apply = {
+            "ok": True,
+            "updated": True,
+            "old_commit": "aaa1111",
+            "new_commit": "bbb2222",
+            "new_version": "v0.6.4-beta",
+            "installed_deps": [],
+            "restarting": True,
+        }
+        with patch("ghepensai.server.app.apply_update", return_value=fake_apply):
+            r200 = client.post("/api/system/update-apply")
+            assert r200.status_code == 200
+            assert r200.json()["new_version"] == "v0.6.4-beta"
+            assert restarted == [True]
+        jm.shutdown()

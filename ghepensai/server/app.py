@@ -64,6 +64,7 @@ from ghepensai.server.jobs import PipelineJobManager
 from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
+from ghepensai.updater import apply_update, check_for_updates, schedule_self_restart
 
 logger = logging.getLogger(__name__)
 
@@ -325,6 +326,7 @@ def create_app(
     auto_shutdown: Optional[bool] = None,
     shutdown_grace_sec: float = 4.0,
     on_shutdown: Optional[Callable[[], None]] = None,
+    on_restart: Optional[Callable[[], None]] = None,
 ) -> FastAPI:
     _store = store or ProjectStore()
     _mixer_store = mixer_store or MixerStore()
@@ -439,6 +441,30 @@ def create_app(
     def system_shutdown() -> dict:
         _lifecycle.force_shutdown(delay_sec=0.25)
         return {"ok": True, "shutting_down": True}
+
+    @app.get("/api/system/update-check")
+    def system_update_check(force: bool = Query(False)) -> dict:
+        return check_for_updates(current_version=config.VERSION, force=force)
+
+    @app.post("/api/system/update-apply")
+    def system_update_apply() -> dict:
+        if _job_manager.has_active_jobs():
+            raise HTTPException(
+                status_code=409,
+                detail="Impossibile aggiornare mentre un'elaborazione è in corso. Annullala o attendi il completamento.",
+            )
+        try:
+            result = apply_update()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        # Disattiva lo shutdown automatico da chiusura tab mentre il server si riavvia
+        _lifecycle.enabled = False
+        if on_restart is not None:
+            on_restart()
+        else:
+            schedule_self_restart(delay_sec=0.65, on_before_exec=_job_manager.shutdown)
+        return result
 
     @app.websocket("/api/system/ws/{client_id}")
     async def system_ws(websocket: WebSocket, client_id: str):

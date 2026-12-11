@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   BookOpen,
   ChevronDown,
   ChevronUp,
@@ -29,6 +30,7 @@ import type {
   SongProject,
   StudioTab,
   SystemInfo,
+  UpdateCheckInfo,
   VocabMode,
 } from './types';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
@@ -38,6 +40,7 @@ import { ModelManagerModal } from './components/ModelManagerModal';
 import { ScoresRoadmapPreview } from './components/RoadmapPreviews';
 import { SetlistModal } from './components/SetlistModal';
 import { SongbookCanvas } from './components/SongbookCanvas';
+import { UpdateModal } from './components/UpdateModal';
 
 const LANGUAGES = [
   { code: 'auto', label: 'Auto-Detection (Qualsiasi Lingua)' },
@@ -96,6 +99,16 @@ export default function App() {
   const [showSetlistModal, setShowSetlistModal] = useState(false);
   const [showLyricsModal, setShowLyricsModal] = useState(false);
 
+  // Auto-Updater (GitHub)
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updatingApp, setUpdatingApp] = useState(false);
+  const [updateStageText, setUpdateStageText] = useState('');
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const updatingAppRef = useRef(false);
+
   // Synced Audio Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const clientIdRef = useRef<string>(
@@ -133,6 +146,8 @@ export default function App() {
   useEffect(() => {
     api.getSystemInfo().then(setSysInfo).catch(() => {});
     loadProjects();
+    // Controllo silenzioso e non bloccante degli aggiornamenti su GitHub (100% offline-safe)
+    api.checkForUpdates(false).then(setUpdateInfo).catch(() => {});
   }, [loadProjects]);
 
   // WebSocket live + Heartbeat + Beacon di chiusura per rilascio 100% RAM/VRAM alla chiusura finestra
@@ -190,7 +205,7 @@ export default function App() {
     const timer = window.setInterval(sendHeartbeat, 4000);
 
     const sendClose = () => {
-      if (closeBeaconSentRef.current) return;
+      if (closeBeaconSentRef.current || updatingAppRef.current) return;
       closeBeaconSentRef.current = true;
       try {
         if (ws && ws.readyState === WebSocket.OPEN) {
@@ -372,12 +387,95 @@ export default function App() {
     setServerStopped(true);
   };
 
+  const handleRecheckUpdates = useCallback(async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const info = await api.checkForUpdates(true);
+      setUpdateInfo(info);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : 'Errore controllo aggiornamenti');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  const handleOpenVersionCheck = async () => {
+    setShowUpdateModal(true);
+    await handleRecheckUpdates();
+  };
+
+  const handleApplyUpdate = async () => {
+    setUpdateError(null);
+    setShowUpdateModal(false);
+    updatingAppRef.current = true;
+    setUpdatingApp(true);
+    setUpdateStageText('Download aggiornamento da GitHub...');
+    setUpdateProgress(18);
+
+    const progressTimer = window.setInterval(() => {
+      setUpdateProgress((prev) =>
+        prev < 55 ? Math.min(55, prev + Math.max(1.5, (55 - prev) * 0.15)) : prev
+      );
+    }, 150);
+
+    try {
+      const res = await api.applyUpdate();
+      window.clearInterval(progressTimer);
+      setUpdateStageText(`Riavvio server locale (${res.new_version})...`);
+      setUpdateProgress(65);
+
+      // Attende lo swap di processo sul backend e poi verifica quando torna online
+      await new Promise((r) => window.setTimeout(r, 1200));
+
+      let restartedVersion = res.new_version || 'updated';
+      let backOnline = false;
+      for (let attempt = 0; attempt < 45; attempt++) {
+        setUpdateProgress(Math.min(95, 65 + Math.round((attempt / 45) * 30)));
+        try {
+          const resp = await fetch(`/api/system/info?t=${Date.now()}`, { cache: 'no-store' });
+          if (resp.ok) {
+            const info = (await resp.json()) as SystemInfo;
+            restartedVersion = info.version || restartedVersion;
+            backOnline = true;
+            break;
+          }
+        } catch {
+          // Server ancora in riavvio
+        }
+        await new Promise((r) => window.setTimeout(r, 700));
+      }
+
+      setUpdateProgress(100);
+      setUpdateStageText(
+        backOnline
+          ? `Aggiornato a ${restartedVersion}! Ricaricamento...`
+          : 'Aggiornamento completato! Ricaricamento...'
+      );
+      await new Promise((r) => window.setTimeout(r, 350));
+      window.location.replace(
+        `/?v=${encodeURIComponent(restartedVersion)}&t=${Date.now()}`
+      );
+    } catch (err) {
+      window.clearInterval(progressTimer);
+      updatingAppRef.current = false;
+      setUpdatingApp(false);
+      setUpdateProgress(0);
+      setUpdateError(
+        err instanceof Error ? err.message : 'Errore durante l’installazione dell’aggiornamento'
+      );
+      setShowUpdateModal(true);
+    }
+  };
+
   usePlayerShortcuts({
     enabled:
       activeTab === 'songbook' &&
       !showModelManager &&
       !showSetlistModal &&
-      !showLyricsModal,
+      !showLyricsModal &&
+      !showUpdateModal &&
+      !updatingApp,
     isReady: Boolean(activeProject),
     onTogglePlay: handleTogglePlay,
     onToggleMute: handleToggleMute,
@@ -491,9 +589,28 @@ export default function App() {
           <div>
             <div className="flex items-center gap-2">
               <span className="text-base font-black tracking-tight text-white">GhePensAI Studio</span>
-              <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300]">
-                {sysInfo?.version || 'v0.6.2-beta'}
-              </span>
+              <button
+                type="button"
+                onClick={handleOpenVersionCheck}
+                title="Clicca per controllare aggiornamenti su GitHub"
+                className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300] transition hover:bg-zinc-700"
+              >
+                {sysInfo?.version || 'v0.6.3-beta'}
+              </button>
+              {updateInfo?.update_available && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUpdateError(null);
+                    setShowUpdateModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#FFD300]/60 bg-[#FFD300]/20 px-2 py-0.5 text-[10px] font-black text-[#FFD300] shadow transition hover:bg-[#FFD300] hover:text-black"
+                  title={`Nuova versione ${updateInfo.latest_version} disponibile su GitHub`}
+                >
+                  <ArrowUpCircle className="h-3 w-3" />
+                  Aggiorna ({updateInfo.latest_version})
+                </button>
+              )}
             </div>
             <p className="text-[11px] text-zinc-400">
               100% Locale · BS/Mel-Band RoFormer · Pedalboard DSP · Neural BTC 170+ · Whisper Large-v3-Turbo
@@ -1050,7 +1167,46 @@ export default function App() {
         </div>
       )}
 
+      {/* AUTO-UPDATE & RESTART OVERLAY */}
+      {updatingApp && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/75 p-6 backdrop-blur-[2px]"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-700/80 bg-[#171717] p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#FFD300]/15 text-[#FFD300]">
+              <Loader2 className="h-6 w-6 animate-spin" />
+            </div>
+            <p className="text-sm font-black tracking-tight text-white">
+              Aggiornamento GhePensAI Studio
+            </p>
+            <p className="mt-1 text-xs text-zinc-400">{updateStageText}</p>
+            <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className="h-full rounded-full bg-[#FFD300] transition-all duration-200 ease-out"
+                style={{ width: `${Math.round(updateProgress)}%` }}
+              />
+            </div>
+            <p className="mt-2 font-mono text-[11px] font-bold text-[#FFD300]">
+              {Math.round(updateProgress)}%
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* MODALS */}
+      {showUpdateModal && (
+        <UpdateModal
+          updateInfo={updateInfo}
+          checking={checkingUpdate}
+          isBusy={isJobRunning}
+          errorMsg={updateError}
+          onRecheck={handleRecheckUpdates}
+          onApplyUpdate={handleApplyUpdate}
+          onClose={() => setShowUpdateModal(false)}
+        />
+      )}
       {showModelManager && <ModelManagerModal onClose={() => setShowModelManager(false)} />}
       {showSetlistModal && (
         <SetlistModal

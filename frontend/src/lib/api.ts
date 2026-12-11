@@ -11,6 +11,8 @@ import type {
   ProjectSummary,
   SongProject,
   SystemInfo,
+  UpdateApplyResult,
+  UpdateCheckInfo,
   VocabMode,
 } from '../types';
 
@@ -32,6 +34,14 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getSystemInfo(): Promise<SystemInfo> {
     return apiJson<SystemInfo>('/api/system/info');
+  },
+
+  checkForUpdates(force = false): Promise<UpdateCheckInfo> {
+    return apiJson<UpdateCheckInfo>(`/api/system/update-check?force=${force ? 'true' : 'false'}`);
+  },
+
+  applyUpdate(): Promise<UpdateApplyResult> {
+    return apiJson<UpdateApplyResult>('/api/system/update-apply', { method: 'POST' });
   },
 
   listModels(): Promise<{ models: ModelItem[] }> {

@@ -198,6 +198,8 @@ def studio(
 
     os.environ["GHEPENSAI_AUTO_SHUTDOWN"] = "1" if (auto_shutdown and not no_open) else "0"
     actual_port = _find_free_port(host, port)
+    os.environ["GHEPENSAI_ACTUAL_HOST"] = str(host)
+    os.environ["GHEPENSAI_ACTUAL_PORT"] = str(actual_port)
     url = f"http://{host}:{actual_port}"
 
     dist_index = config.PROJECT_ROOT / "frontend" / "dist" / "index.html"

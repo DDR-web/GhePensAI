@@ -21,6 +21,31 @@ export interface SystemInfo {
   is_gpu: boolean;
 }
 
+export interface UpdateCheckInfo {
+  enabled: boolean;
+  offline: boolean;
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at: string;
+  is_prerelease: boolean;
+  can_auto_update: boolean;
+  cannot_update_reason?: string | null;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  updated: boolean;
+  old_commit: string;
+  new_commit: string;
+  new_version: string;
+  installed_deps: string[];
+  restarting: boolean;
+}
+
 export interface ModelItem {
   id: string;
   display_name: string;
