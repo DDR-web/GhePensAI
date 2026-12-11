@@ -468,6 +468,42 @@ class ChordTextAligner:
                 if owner_of.get(id_map.get(id(ev), -1), s_idx) == s_idx
             ]
             resolved.append(kept)
+
+        # Passata 2 (Sustained Pedal Chord Reminder):
+        # Se una riga CANTATA è rimasta completamente priva di accordi perché un singolo
+        # accordo pedale lungo (es. riff palm-muted di 8 battute su A) era già stato
+        # assegnato allo [Strumentale] o alla prima riga della strofa, ri-ancora l'accordo
+        # sostenuto all'inizio della riga senza duplicare gli accordi di confine.
+        for s_idx, seg in enumerate(segments):
+            if seg.is_instrumental or resolved[s_idx] or not raw_per_seg[s_idx] or seg.duration <= 0:
+                continue
+
+            best_ev: Optional[ChordEvent] = None
+            best_ov = 0.0
+            for ev in raw_per_seg[s_idx]:
+                ov = max(0.0, min(ev.end_time, seg.end_time) - max(ev.start_time, seg.start_time))
+                if ov > best_ov:
+                    best_ov = ov
+                    best_ev = ev
+
+            if best_ev is None:
+                continue
+
+            is_sustained_pedal = (
+                (best_ov >= 0.60 and (best_ov / seg.duration) >= 0.45)
+                or (best_ov >= 0.35 and (best_ov / seg.duration) >= 0.85)
+            )
+            if is_sustained_pedal:
+                resolved[s_idx].append(
+                    ChordEvent(
+                        start_time=round(max(best_ev.start_time, seg.start_time), 4),
+                        end_time=best_ev.end_time,
+                        chord_label=best_ev.chord_label,
+                        confidence=best_ev.confidence,
+                        candidates=list(best_ev.candidates),
+                    )
+                )
+
         return resolved
 
     # ── Step 4: Allineamento singolo segmento ─────────────────────────────

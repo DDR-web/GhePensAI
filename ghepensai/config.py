@@ -1,5 +1,5 @@
 """
-GhePensAI — Configurazione Globale (v0.6.0-beta)
+GhePensAI — Configurazione Globale (v0.6.2-beta)
 ================================================
 Parametri centralizzati per tutti i moduli della pipeline 100% locale.
 """
@@ -17,7 +17,7 @@ load_dotenv()
 # Evita rallentamenti Xet su Linux quando si scaricano i modelli da HuggingFace Hub
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-VERSION = "v0.6.1-beta"
+VERSION = "v0.6.2-beta"
 APP_NAME = "GhePensAI Studio"
 
 # ---------------------------------------------------------------------------

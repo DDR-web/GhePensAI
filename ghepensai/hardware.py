@@ -8,11 +8,15 @@ Rileva e configura automaticamente acceleratore hardware e PerformanceTier:
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import logging
 import os
+import site
+import sys
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Optional
 
 # Abilita kernel AOTriton / FlashAttention sperimentali su GPU AMD RDNA3 ROCm
@@ -126,6 +130,97 @@ def get_cpu_core_counts() -> tuple[int, int]:
         pass
 
     return physical, logical
+
+
+_NVIDIA_LIBS_PRELOADED = False
+
+
+def _preload_nvidia_venv_libs() -> None:
+    """
+    Pre-carica con RTLD_GLOBAL le librerie condivise NVIDIA installate nel venv
+    (es. nvidia-cublas-cu12 / nvidia-cudnn-cu12) così che CTranslate2 riesca a
+    risolvere `dlopen("libcublas.so.12")` anche senza LD_LIBRARY_PATH configurato.
+    """
+    global _NVIDIA_LIBS_PRELOADED
+    if _NVIDIA_LIBS_PRELOADED or not sys.platform.startswith("linux"):
+        return
+    _NVIDIA_LIBS_PRELOADED = True
+
+    raw_roots: list[str] = []
+    try:
+        raw_roots.extend(site.getsitepackages())
+    except Exception:
+        pass
+    try:
+        user_site = site.getusersitepackages()
+        if user_site:
+            raw_roots.append(user_site)
+    except Exception:
+        pass
+    raw_roots.extend(p for p in sys.path if p)
+
+    seen_roots: set[Path] = set()
+    candidate_roots: list[Path] = []
+    for raw in raw_roots:
+        try:
+            root = Path(raw).resolve()
+        except Exception:
+            continue
+        if root not in seen_roots and root.is_dir():
+            seen_roots.add(root)
+            candidate_roots.append(root)
+
+    # Ordine di dipendenza: libcublasLt.so.12 prima di libcublas.so.12
+    rel_libs = (
+        ("nvidia", "cuda_runtime", "lib", "libcudart.so.12"),
+        ("nvidia", "cublas", "lib", "libcublasLt.so.12"),
+        ("nvidia", "cublas", "lib", "libcublas.so.12"),
+        ("nvidia", "cudnn", "lib", "libcudnn_ops.so.9"),
+        ("nvidia", "cudnn", "lib", "libcudnn_cnn.so.9"),
+        ("nvidia", "cudnn", "lib", "libcudnn.so.9"),
+        ("nvidia", "cudnn", "lib", "libcudnn.so.8"),
+    )
+    for root in candidate_roots:
+        for parts in rel_libs:
+            lib_path = root.joinpath(*parts)
+            if lib_path.is_file():
+                try:
+                    ctypes.CDLL(str(lib_path), mode=ctypes.RTLD_GLOBAL)
+                except OSError:
+                    pass
+
+
+def _can_load_cublas12() -> bool:
+    """Verifica se libcublas.so.12 (o cublas64_12.dll su Windows) è realmente caricabile."""
+    if sys.platform.startswith("linux"):
+        _preload_nvidia_venv_libs()
+        try:
+            ctypes.CDLL("libcublas.so.12")
+            return True
+        except OSError:
+            return False
+
+    if sys.platform == "win32":
+        try:
+            roots: list[str] = []
+            try:
+                roots.extend(site.getsitepackages())
+            except Exception:
+                pass
+            roots.extend(p for p in sys.path if p)
+            for raw in roots:
+                bin_dir = Path(raw) / "nvidia" / "cublas" / "bin"
+                if bin_dir.is_dir() and hasattr(os, "add_dll_directory"):
+                    try:
+                        os.add_dll_directory(str(bin_dir))
+                    except OSError:
+                        pass
+            ctypes.CDLL("cublas64_12.dll")
+            return True
+        except OSError:
+            return False
+
+    return False
 
 
 class HardwareBackendManager:
@@ -287,10 +382,17 @@ class HardwareBackendManager:
         profile = cls.detect_profile()
 
         if task == "whisper":
+            if profile.accelerator == AcceleratorType.CPU:
+                return "cpu"
             try:
                 import ctranslate2
                 if ctranslate2.get_cuda_device_count() > 0:
-                    return "cuda"
+                    if _can_load_cublas12():
+                        return "cuda"
+                    logger.warning(
+                        "GPU CUDA rilevata da CTranslate2 ma libcublas.so.12 non è caricabile "
+                        "-> fallback automatico Whisper su CPU (int8)."
+                    )
             except Exception:
                 pass
             return "cpu"

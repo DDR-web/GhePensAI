@@ -757,3 +757,220 @@ class TestStudioFastAPI:
         rs = client2.post("/api/system/shutdown")
         assert rs.status_code == 200 and rs.json()["shutting_down"] is True
         assert manual_event.wait(timeout=2.0), "POST /api/system/shutdown doveva invocare on_shutdown"
+
+
+# ===========================================================================
+# 9. Bugfix v0.6.2-beta: libcublas fallback, sustained pedals & metal N-gaps
+# ===========================================================================
+
+
+class TestV062Fixes:
+    def test_whisper_cuda_cublas_error_on_init_falls_back_to_cpu_int8(self, tmp_path: Path):
+        """
+        Se WhisperModel(..., device='cuda') fallisce con 'Library libcublas.so.12 is not found',
+        WhisperTranscriber deve effettuare il fallback trasparente su CPU int8 senza crashare.
+        """
+        from types import SimpleNamespace
+        from ghepensai.transcriber.whisper_adapter import TranscriptConfig, WhisperTranscriber
+
+        wav_path = tmp_path / "vocals.wav"
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes((np.zeros(16000, dtype=np.int16)).tobytes())
+
+        calls: list[tuple[str, str]] = []
+
+        class FakeWhisperModel:
+            def __init__(self, model_size, *, device, compute_type, **kwargs):
+                calls.append((device, compute_type))
+                if device != "cpu":
+                    raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
+
+            def transcribe(self, audio_path, **kwargs):
+                word = SimpleNamespace(start=0.1, end=0.5, word=" Crazy", probability=0.95)
+                seg = SimpleNamespace(start=0.1, end=0.5, text=" Crazy", words=[word])
+                info = SimpleNamespace(language="en", language_probability=0.99, duration=1.0)
+                return iter([seg]), info
+
+        cfg = TranscriptConfig(device="cuda", compute_type="float16", language="en")
+        transcriber = WhisperTranscriber(cfg)
+
+        with patch("faster_whisper.WhisperModel", FakeWhisperModel):
+            tr = transcriber.transcribe(wav_path)
+
+        assert calls == [("cuda", "float16"), ("cpu", "int8")]
+        assert transcriber.cfg.device == "cpu"
+        assert transcriber.cfg.compute_type == "int8"
+        assert [w.text for w in tr.words] == ["Crazy"]
+
+    def test_whisper_cuda_cublas_error_during_generator_and_hardware_check(self, tmp_path: Path):
+        """
+        Verifica sia il fallback quando libcublas.so.12 fallisce durante il consumo lazy del
+        generator di segmenti, sia che HardwareBackendManager.get_device_for_task('whisper')
+        restituisca 'cpu' se _can_load_cublas12() è False anche con GPU CUDA visibile.
+        """
+        from types import SimpleNamespace
+        from ghepensai.hardware import AcceleratorType, HardwareBackendManager, HardwareProfile
+        from ghepensai.transcriber.whisper_adapter import TranscriptConfig, WhisperTranscriber
+
+        wav_path = tmp_path / "vocals_gen.wav"
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes((np.zeros(16000, dtype=np.int16)).tobytes())
+
+        calls: list[tuple[str, str]] = []
+
+        class LazyFailWhisperModel:
+            def __init__(self, model_size, *, device, compute_type, **kwargs):
+                self._device = device
+                calls.append((device, compute_type))
+
+            def transcribe(self, audio_path, **kwargs):
+                info = SimpleNamespace(language="en", language_probability=0.98, duration=1.0)
+
+                def _gen():
+                    if self._device != "cpu":
+                        raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
+                    word = SimpleNamespace(start=0.2, end=0.6, word=" Train", probability=0.92)
+                    yield SimpleNamespace(start=0.2, end=0.6, text=" Train", words=[word])
+
+                return _gen(), info
+
+        cfg = TranscriptConfig(device="cuda", compute_type="float16", language="en")
+        transcriber = WhisperTranscriber(cfg)
+
+        with patch("faster_whisper.WhisperModel", LazyFailWhisperModel):
+            tr = transcriber.transcribe(wav_path)
+
+        assert calls == [("cuda", "float16"), ("cpu", "int8")]
+        assert transcriber.cfg.device == "cpu"
+        assert transcriber.cfg.compute_type == "int8"
+        assert [w.text for w in tr.words] == ["Train"]
+
+        fake_cuda_profile = HardwareProfile(
+            accelerator=AcceleratorType.CUDA,
+            torch_device=torch.device("cpu"),
+            device_name="NVIDIA GeForce RTX 3050 Laptop GPU",
+            vram_gb=4.0,
+            physical_cores=6,
+            logical_cores=12,
+            supports_complex_fft=True,
+            supports_fp16=True,
+            supports_bf16=False,
+        )
+        with (
+            patch.object(HardwareBackendManager, "detect_profile", return_value=fake_cuda_profile),
+            patch("ctranslate2.get_cuda_device_count", return_value=1),
+            patch("ghepensai.hardware._can_load_cublas12", return_value=False),
+        ):
+            assert HardwareBackendManager.get_device_for_task("whisper") == "cpu"
+            assert HardwareBackendManager.get_whisper_compute_type() == "int8"
+
+    def test_aligner_sustained_pedal_reattaches_to_empty_verse_lines_without_tail_spill(self):
+        """
+        Un singolo accordo pedale lungo (es. 14s di A su [Strumentale] + 3 righe di strofa)
+        deve comparire sopra TUTTE le 3 righe cantate (colonna 0), mentre una coda breve
+        (0.3s su una riga vuota di 3.0s) NON deve essere duplicata erroneamente.
+        """
+        from ghepensai.aggregator.aligner import AlignerConfig
+
+        words = [
+            # 0.0 - 4.0: [Strumentale]
+            WordEvent(start_time=4.0, end_time=5.4, text="Crazy"),
+            WordEvent(start_time=5.5, end_time=7.0, text="goes"),
+            # pausa 0.5s + gap_threshold=0.45 -> riga 2
+            WordEvent(start_time=7.5, end_time=9.0, text="Millions"),
+            WordEvent(start_time=9.1, end_time=10.5, text="foes"),
+            # pausa 0.5s -> riga 3 (11.0 - 14.0): A fino a 12.5, poi E (12.5 - 14.8) che sborda di 0.3s su riga 4
+            WordEvent(start_time=11.0, end_time=12.4, text="Maybe"),
+            WordEvent(start_time=12.5, end_time=14.0, text="late"),
+            # riga 4 (14.5 - 17.5): coperta solo per 0.3s dalla coda residua di E (12.5 - 14.8)
+            WordEvent(start_time=14.5, end_time=16.0, text="Silent"),
+            WordEvent(start_time=16.1, end_time=17.5, text="line"),
+        ]
+        timeline = ChordTimeline(
+            events=[
+                ChordEvent(start_time=0.0, end_time=12.5, chord_label="A", confidence=0.85),
+                ChordEvent(start_time=12.5, end_time=14.8, chord_label="E", confidence=0.80),
+            ],
+            bpm=138.0,
+            estimated_key="A",
+            duration_seconds=18.0,
+        )
+        tr = Transcript(
+            language="en",
+            words=words,
+            raw_text="Crazy goes Millions foes Maybe late Silent line",
+        )
+        cfg = AlignerConfig(gap_threshold=0.45, min_instrumental_gap=2.0, beat_quantize=False)
+        lines = ChordTextAligner(cfg).align(timeline, tr)
+
+        sung_lines = [ln for ln in lines if "[Strumentale]" not in ln.line_text]
+        assert len(sung_lines) == 4
+        # Righe 0 e 1 hanno il solo pedale A (colonna 0); riga 2 ha E (attacca su 'late')
+        for idx in range(2):
+            assert sung_lines[idx].chords_above == ["A"], (
+                f"Riga strofa {idx} senza accordo pedale A: {sung_lines[idx]}"
+            )
+            assert sung_lines[idx].chord_positions == [0]
+        assert "E" in sung_lines[2].chords_above
+
+        # La riga 4 ha solo 0.3s di coda su 3.0s (10%): NON deve ereditare E
+        assert sung_lines[3].chords_above == []
+
+    def test_neural_btc_recovers_active_metal_n_gaps_preserves_silence_and_fast_bpm(self):
+        """
+        1) Su frame musicalmente attivi (raw_cqt ~ 0.0) dove BTC assegna 'N' (0.62) e 'A' (0.28),
+           decode_probabilities deve recuperare 'A' invece di lasciare un buco vuoto,
+           mantenendo 'N' sui frame di vero silenzio (raw_cqt ~ -14.0).
+        2) A 138 BPM (1 beat = 0.435s), un accordo da 0.40s (< 0.45s default) deve essere preservato.
+        """
+        rec = NeuralBTCChordRecognizer(device="cpu")
+        label_map = {0: "A:maj", 1: "E:maj", 2: "N"}
+        hop = 0.10
+
+        # Caso 1: 15 frame silenzio (1.5s) + 25 frame riff distorto attivo (2.5s)
+        n_frames = 40
+        frame_times = np.arange(n_frames, dtype=np.float32) * hop
+        frame_probs = np.zeros((n_frames, 3), dtype=np.float32)
+        frame_probs[:, 2] = 0.62  # 'N'
+        frame_probs[:, 0] = 0.28  # 'A'
+        frame_probs[:, 1] = 0.10  # 'E'
+
+        raw_cqt = np.full((144, n_frames), -14.0, dtype=np.float32)
+        raw_cqt[:, 15:] = 0.0  # Riff attivo da 1.5s a 4.0s
+
+        tl = rec.decode_probabilities(
+            frame_probs=frame_probs,
+            frame_times=frame_times,
+            raw_cqt=raw_cqt,
+            idx_to_chord=label_map,
+            bpm=138.0,
+            enable_slash_chords=False,
+        )
+        assert len(tl.events) == 1
+        assert tl.events[0].chord_label == "A"
+        assert tl.events[0].start_time >= 1.3  # Il silenzio 0.0–1.5s resta 'N'
+
+        # Caso 2: 138 BPM -> accordo da 0.40s (4 frame da 0.10s) preservato grazie a effective_min_dur (~0.313s)
+        # Struttura: 1.0s A + 0.40s E (alta confidenza) + 1.0s A
+        n_fast = 24
+        ft_fast = np.arange(n_fast, dtype=np.float32) * hop
+        fp_fast = np.full((n_fast, 3), 0.01, dtype=np.float32)
+        fp_fast[:10, 0] = 0.98
+        fp_fast[10:14, 1] = 0.98  # 0.40s di E
+        fp_fast[14:, 0] = 0.98
+
+        tl_fast = rec.decode_probabilities(
+            frame_probs=fp_fast,
+            frame_times=ft_fast,
+            idx_to_chord=label_map,
+            bpm=138.0,
+            enable_slash_chords=False,
+        )
+        labels_fast = [ev.chord_label for ev in tl_fast.events]
+        assert "E" in labels_fast, f"Accordo 1-beat a 138 BPM perso: {tl_fast.events}"

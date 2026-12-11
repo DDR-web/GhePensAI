@@ -299,15 +299,46 @@ class NeuralBTCChordRecognizer:
         beats_arr = np.asarray(beat_times, dtype=np.float64) if beat_times is not None and len(beat_times) > 0 else None
         downbeats_arr = np.asarray(downbeat_times, dtype=np.float64) if downbeat_times is not None and len(downbeat_times) > 0 else None
 
+        # Durata minima adattiva al BPM (es. a 138 BPM 1 beat = 0.435s < 0.45s -> ~0.313s; a 96 BPM rimane 0.45s)
+        effective_min_dur = min(
+            float(min_chord_duration),
+            max(0.24, 0.72 * 60.0 / max(float(bpm), 40.0)),
+        )
+
+        # Attenuazione stato "N" (No-Chord) sui frame musicalmente attivi (es. riff distorti/palm-muted)
+        # lasciando intatti i veri silenzi e i test sintetici senza raw_cqt.
+        n_state_indices = [
+            idx for idx in range(n_states)
+            if harte_to_songbook(label_map.get(idx, "N")) == "N"
+        ]
+        decode_probs = frame_probs
+        active_mask: Optional[np.ndarray] = None
+        if (
+            raw_cqt is not None
+            and raw_cqt.ndim == 2
+            and raw_cqt.shape[1] >= n_frames
+            and n_state_indices
+        ):
+            frame_energy = np.exp(np.clip(raw_cqt[:, :n_frames], -20.0, 20.0)).mean(axis=0)
+            ref_energy = float(np.percentile(frame_energy, 75))
+            if ref_energy > 1e-5:
+                active_mask = frame_energy >= (ref_energy * 0.22)
+                if np.any(active_mask):
+                    decode_probs = frame_probs.astype(np.float64, copy=True)
+                    decode_probs[np.ix_(active_mask, n_state_indices)] *= 0.18
+                    row_sums = decode_probs.sum(axis=1, keepdims=True)
+                    safe_sums = np.where(row_sums > 1e-12, row_sums, 1.0)
+                    decode_probs = np.where(row_sums > 1e-12, decode_probs / safe_sums, frame_probs)
+
         if beats_arr is not None and len(beats_arr) >= 8:
             path = self._beat_sync_viterbi(
-                frame_probs=frame_probs,
+                frame_probs=decode_probs,
                 frame_times=frame_times,
                 beat_times=beats_arr,
                 downbeat_times=downbeats_arr,
             )
         else:
-            log_probs = np.log(np.clip(frame_probs, 1e-7, 1.0))
+            log_probs = np.log(np.clip(decode_probs, 1e-7, 1.0))
             path = self._beat_viterbi(
                 log_probs=log_probs,
                 frame_times=frame_times,
@@ -327,7 +358,8 @@ class NeuralBTCChordRecognizer:
                 seg_probs = frame_probs[start_idx:i].mean(axis=0)
 
                 raw_label = harte_to_songbook(label_map.get(state, "N"))
-                if raw_label != "N" and (t_end - t_start) >= min_chord_duration:
+                seg_dur = t_end - t_start
+                if raw_label != "N" and seg_dur >= effective_min_dur:
                     top_candidates = self._extract_top_candidates(
                         seg_probs=seg_probs,
                         label_map=label_map,
@@ -339,7 +371,7 @@ class NeuralBTCChordRecognizer:
                         enable_slash_chords
                         and vocab_mode == "full"
                         and raw_cqt is not None
-                        and (t_end - t_start) >= 0.75
+                        and seg_dur >= 0.75
                     ):
                         final_label = self._maybe_add_slash_from_cqt(
                             final_label, raw_cqt[:, start_idx:i]
@@ -358,6 +390,42 @@ class NeuralBTCChordRecognizer:
                             candidates=top_candidates,
                         )
                     )
+                elif (
+                    raw_label == "N"
+                    and seg_dur >= effective_min_dur
+                    and active_mask is not None
+                    and float(active_mask[start_idx:i].mean()) >= 0.60
+                ):
+                    # Recupero buchi "N" su riff distorti/attivi: se c'è un candidato non-N
+                    # con probabilità aggregata >= 0.12, emettilo invece di lasciare un vuoto.
+                    non_n_candidates = self._extract_top_candidates(
+                        seg_probs=seg_probs,
+                        label_map=label_map,
+                        vocab_mode=vocab_mode,
+                        top_k=3,
+                    )
+                    if non_n_candidates and non_n_candidates[0].confidence >= 0.12:
+                        final_label = non_n_candidates[0].chord_label
+                        if (
+                            enable_slash_chords
+                            and vocab_mode == "full"
+                            and raw_cqt is not None
+                            and seg_dur >= 0.75
+                        ):
+                            final_label = self._maybe_add_slash_from_cqt(
+                                final_label, raw_cqt[:, start_idx:i]
+                            )
+                        conf = float(np.clip(non_n_candidates[0].confidence, 0.0, 1.0))
+                        top_candidates = self._ensure_winner_first(final_label, conf, non_n_candidates)
+                        events.append(
+                            ChordEvent(
+                                start_time=round(t_start, 4),
+                                end_time=round(t_end, 4),
+                                chord_label=final_label,
+                                confidence=round(conf, 4),
+                                candidates=top_candidates,
+                            )
+                        )
                 start_idx = i
 
         # Pulizia micro-accordi di passaggio + code arpeggio (passing notes su battiti deboli)
