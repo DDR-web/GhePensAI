@@ -89,6 +89,12 @@ export const api = {
     return apiJson<JobStatus>(`/api/jobs/${encodeURIComponent(jobId)}`);
   },
 
+  cancelJob(jobId: string): Promise<JobStatus> {
+    return apiJson<JobStatus>(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: 'POST',
+    });
+  },
+
   patchChord(
     projectId: string,
     payload: {

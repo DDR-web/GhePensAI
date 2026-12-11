@@ -788,6 +788,7 @@ def transcribe_hybrid(
     *,
     audio_source_path: Optional[str | Path] = None,
     use_lrclib: Optional[bool] = None,
+    cancel_check=None,
 ) -> Transcript:
     """
     Pipeline v3.0 100% Locale di default:
@@ -866,6 +867,8 @@ def transcribe_hybrid(
         )
         if dialect_glossary:
             whisper_kwargs["dialect_glossary"] = dialect_glossary
+        if cancel_check is not None:
+            whisper_kwargs["cancel_check"] = cancel_check
         asr_transcript = transcribe_vocals(**whisper_kwargs)
 
     if fetched is not None and not fetched.is_empty:

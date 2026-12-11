@@ -16,11 +16,11 @@ import logging
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from ghepensai import config
 from ghepensai.hardware import HardwareBackendManager
@@ -31,11 +31,15 @@ from ghepensai.server.store import MixerStore, ProjectStore
 logger = logging.getLogger(__name__)
 
 
+class JobCancelledError(Exception):
+    """Sollevata quando l'utente annulla volontariamente un job in esecuzione."""
+
+
 @dataclass
 class JobStatus:
     job_id: str
     kind: str  # "analyze" | "model_download" | "mixer_separate" | "mixer_dereverb"
-    status: str = "queued"  # queued | running | completed | failed
+    status: str = "queued"  # queued | running | completed | failed | cancelled
     phase: str = "init"
     progress: float = 0.0
     message: str = "In coda..."
@@ -46,11 +50,12 @@ class JobStatus:
     session_id: Optional[str] = None
     model_id: Optional[str] = None
     error: Optional[str] = None
+    cancel_requested: bool = False
 
     def to_dict(self) -> dict:
         elapsed = (
             self.elapsed_sec
-            if self.status in ("completed", "failed")
+            if self.status in ("completed", "failed", "cancelled")
             else round(time.perf_counter() - self.started_at, 1)
         )
         return {
@@ -66,6 +71,7 @@ class JobStatus:
             "session_id": self.session_id,
             "model_id": self.model_id,
             "error": self.error,
+            "cancel_requested": self.cancel_requested,
         }
 
 
@@ -84,12 +90,53 @@ class PipelineJobManager:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ghepensai_job")
         self._dl_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ghepensai_dl")
         self._jobs: dict[str, JobStatus] = {}
+        self._cancel_events: dict[str, threading.Event] = {}
+        self._futures: dict[str, Future] = {}
         self._lock = threading.Lock()
 
     def get_job(self, job_id: str) -> Optional[dict]:
         with self._lock:
             job = self._jobs.get(job_id)
             return job.to_dict() if job else None
+
+    def is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            return bool(ev is not None and ev.is_set())
+
+    def _check_cancelled(self, job_id: str) -> None:
+        if self.is_cancelled(job_id):
+            raise JobCancelledError("Generazione annullata dall'utente.")
+
+    def cancel_job(self, job_id: str) -> Optional[dict]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.status in ("completed", "failed", "cancelled"):
+                return job.to_dict()
+
+            ev = self._cancel_events.get(job_id)
+            if ev is not None:
+                ev.set()
+
+            fut = self._futures.get(job_id)
+            cancelled_before_start = bool(fut is not None and fut.cancel())
+            job.cancel_requested = True
+            ts = datetime.now().strftime("%H:%M:%S")
+
+            if cancelled_before_start or job.status == "queued":
+                job.status = "cancelled"
+                job.phase = "cancelled"
+                job.message = "Generazione annullata."
+                job.elapsed_sec = round(time.perf_counter() - job.started_at, 1)
+                job.logs.append(f"[{ts}] ⛔ Elaborazione annullata prima dell'avvio.")
+            else:
+                job.message = "Annullamento in corso..."
+                job.logs.append(
+                    f"[{ts}] ⛔ Annullamento richiesto dall'utente: arresto al termine dello step corrente..."
+                )
+            return job.to_dict()
 
     def has_active_jobs(self) -> bool:
         with self._lock:
@@ -120,6 +167,8 @@ class PipelineJobManager:
     ) -> None:
         with self._lock:
             job = self._jobs[job_id]
+            if job.status == "cancelled" and status != "cancelled":
+                return
             if status is not None:
                 job.status = status
             if phase is not None:
@@ -127,7 +176,8 @@ class PipelineJobManager:
             if progress is not None:
                 job.progress = progress
             if message is not None:
-                job.message = message
+                if not (job.cancel_requested and status is None):
+                    job.message = message
             if log_line is not None:
                 ts = datetime.now().strftime("%H:%M:%S")
                 job.logs.append(f"[{ts}] {log_line}")
@@ -137,7 +187,7 @@ class PipelineJobManager:
                 job.session_id = session_id
             if error is not None:
                 job.error = error
-            if job.status in ("completed", "failed"):
+            if job.status in ("completed", "failed", "cancelled"):
                 job.elapsed_sec = round(time.perf_counter() - job.started_at, 1)
 
     def submit_analysis(
@@ -167,8 +217,9 @@ class PipelineJobManager:
                 message="Analisi in coda...",
                 project_id=pid,
             )
+            self._cancel_events[job_id] = threading.Event()
 
-        self._executor.submit(
+        fut = self._executor.submit(
             self._run_analysis_pipeline,
             job_id=job_id,
             project_id=pid,
@@ -183,6 +234,8 @@ class PipelineJobManager:
             use_lrclib=use_lrclib,
             asr_engine=asr_engine,
         )
+        with self._lock:
+            self._futures[job_id] = fut
         return job_id
 
     def submit_model_download(self, model_id: str) -> str:
@@ -199,6 +252,7 @@ class PipelineJobManager:
                 message=f"Download {spec.display_name} in coda...",
                 model_id=model_id,
             )
+            self._cancel_events[job_id] = threading.Event()
 
         def _worker() -> None:
             try:
@@ -227,7 +281,9 @@ class PipelineJobManager:
                     error=str(exc),
                 )
 
-        self._dl_executor.submit(_worker)
+        fut = self._dl_executor.submit(_worker)
+        with self._lock:
+            self._futures[job_id] = fut
         return job_id
 
     def _run_analysis_pipeline(
@@ -250,6 +306,7 @@ class PipelineJobManager:
         resolved_tier = HardwareBackendManager.resolve_tier(tier)
 
         try:
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 status="running",
@@ -265,9 +322,11 @@ class PipelineJobManager:
 
             t0 = time.perf_counter()
             audio_info = load_audio(audio_path)
+            self._check_cancelled(job_id)
             separated = SmartAudioSeparator().separate_for_songbook(audio_info, tier=resolved_tier)
             sep_engine = "Mel-Band RoFormer / MDX" if "stems_v3" in str(separated.vocals_path) else "HTDemucs fallback"
             HardwareBackendManager.clear_memory()
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="beats",
@@ -282,6 +341,7 @@ class PipelineJobManager:
             t0 = time.perf_counter()
             bpm_result = BPMAnalyzer().analyze(separated)
             HardwareBackendManager.clear_memory()
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="chords",
@@ -331,6 +391,7 @@ class PipelineJobManager:
                 btc_rec.clear_model()
                 HardwareBackendManager.clear_memory()
 
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="lyrics",
@@ -354,8 +415,10 @@ class PipelineJobManager:
                 dialect_glossary=dialect_glossary,
                 engine=resolved_asr,
                 tier=resolved_tier,
+                cancel_check=lambda: self.is_cancelled(job_id),
             )
             HardwareBackendManager.clear_memory()
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="structure",
@@ -391,6 +454,7 @@ class PipelineJobManager:
                 frame_embeddings=frame_embeddings,
                 frame_times=frame_times,
             )
+            self._check_cancelled(job_id)
 
             project = SongProject(
                 project_id=project_id,
@@ -420,6 +484,16 @@ class PipelineJobManager:
                 message=f"✓ Canzoniere completato in {total_elapsed:.1f}s!",
                 log_line=f"🚀 Progetto '{title}' salvato ({project_id}) in {total_elapsed:.1f}s.",
                 project_id=project_id,
+            )
+        except JobCancelledError:
+            logger.info("Job analisi %s annullato dall'utente.", job_id)
+            HardwareBackendManager.clear_memory()
+            self._update(
+                job_id,
+                status="cancelled",
+                phase="cancelled",
+                message="Generazione annullata.",
+                log_line="⛔ Elaborazione annullata dall'utente e memoria RAM/VRAM liberata.",
             )
         except Exception as exc:
             logger.exception("Errore fatale nella pipeline Studio job %s:", job_id)
@@ -458,8 +532,9 @@ class PipelineJobManager:
                 message="Separazione 6-stem in coda...",
                 session_id=sid,
             )
+            self._cancel_events[job_id] = threading.Event()
 
-        self._executor.submit(
+        fut = self._executor.submit(
             self._run_mixer_separation,
             job_id=job_id,
             session_id=sid,
@@ -470,6 +545,8 @@ class PipelineJobManager:
             preset=preset,
             linked_project_id=linked_project_id,
         )
+        with self._lock:
+            self._futures[job_id] = fut
         return job_id
 
     def _run_mixer_separation(
@@ -488,6 +565,7 @@ class PipelineJobManager:
         resolved_tier = HardwareBackendManager.resolve_tier(tier)
 
         try:
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 status="running",
@@ -502,6 +580,7 @@ class PipelineJobManager:
             from ghepensai.separator.roformer_adapter import SmartAudioSeparator
 
             audio_info = load_audio(audio_path)
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="separation",
@@ -514,6 +593,7 @@ class PipelineJobManager:
             t0 = time.perf_counter()
             stems_map, sep_engine = sep.separate_6stems(audio_info, tier=resolved_tier)
             HardwareBackendManager.clear_memory()
+            self._check_cancelled(job_id)
             self._update(
                 job_id,
                 phase="dereverb" if auto_dereverb else "finalize",
@@ -532,6 +612,7 @@ class PipelineJobManager:
                 derev_dir = self.mixer_store.renders_dir / session_id / "dereverb"
                 target_stems = [k for k in ("vocals", "guitar", "drums") if k in stems_map]
                 for idx, sname in enumerate(target_stems):
+                    self._check_cancelled(job_id)
                     self._update(
                         job_id,
                         progress=0.72 + 0.22 * (idx / max(1, len(target_stems))),
@@ -549,6 +630,7 @@ class PipelineJobManager:
                     )
                 HardwareBackendManager.clear_memory()
 
+            self._check_cancelled(job_id)
             initial_preset = "rehearsal_fix" if auto_dereverb and preset == "raw" else preset
             m_state = build_preset_state(initial_preset, available_stems=list(stems_map.keys()))
             if auto_dereverb:
@@ -584,6 +666,16 @@ class PipelineJobManager:
                 log_line=f"🎚️ Sessione Mixer '{title}' salvata ({session_id}) in {elapsed:.1f}s.",
                 session_id=session_id,
             )
+        except JobCancelledError:
+            logger.info("Job Mixer %s annullato dall'utente.", job_id)
+            HardwareBackendManager.clear_memory()
+            self._update(
+                job_id,
+                status="cancelled",
+                phase="cancelled",
+                message="Separazione annullata.",
+                log_line="⛔ Separazione Mixer annullata dall'utente e memoria RAM/VRAM liberata.",
+            )
         except Exception as exc:
             logger.exception("Errore separazione 6-stem Mixer job %s:", job_id)
             HardwareBackendManager.clear_memory()
@@ -618,11 +710,13 @@ class PipelineJobManager:
                 message="AI De-Reverb sala prove in coda...",
                 session_id=session_id,
             )
+            self._cancel_events[job_id] = threading.Event()
 
         def _worker() -> None:
             t_start = time.perf_counter()
             resolved_tier = HardwareBackendManager.resolve_tier(tier or session.tier_used)
             try:
+                self._check_cancelled(job_id)
                 from ghepensai.separator.roformer_adapter import SmartAudioSeparator
 
                 sep = SmartAudioSeparator()
@@ -646,6 +740,7 @@ class PipelineJobManager:
                 updated_derev = dict(session.dereverbed_stems)
                 updated_stats = dict(getattr(session, "dereverb_stats", {}) or {})
                 for idx, sname in enumerate(targets):
+                    self._check_cancelled(job_id)
                     self._update(
                         job_id,
                         progress=0.12 + 0.80 * (idx / max(1, len(targets))),
@@ -662,6 +757,7 @@ class PipelineJobManager:
                         log_line=f"✓ De-Reverb ({engine}) completato su '{sname}' (-{pct:.1f}% eco)",
                     )
 
+                self._check_cancelled(job_id)
                 latest = self.mixer_store.get(session_id) or session
                 latest.dereverbed_stems = updated_derev
                 latest.dereverb_stats = updated_stats
@@ -682,6 +778,16 @@ class PipelineJobManager:
                     log_line=f"✨ De-Reverb completato su {len(targets)} tracce in {elapsed:.1f}s.",
                     session_id=session_id,
                 )
+            except JobCancelledError:
+                logger.info("Job De-Reverb %s annullato dall'utente.", job_id)
+                HardwareBackendManager.clear_memory()
+                self._update(
+                    job_id,
+                    status="cancelled",
+                    phase="cancelled",
+                    message="De-Reverb annullato.",
+                    log_line="⛔ De-Reverb annullato dall'utente e memoria RAM/VRAM liberata.",
+                )
             except Exception as exc:
                 logger.exception("Errore De-Reverb Mixer job %s:", job_id)
                 HardwareBackendManager.clear_memory()
@@ -694,5 +800,7 @@ class PipelineJobManager:
                     error=str(exc),
                 )
 
-        self._executor.submit(_worker)
+        fut = self._executor.submit(_worker)
+        with self._lock:
+            self._futures[job_id] = fut
         return job_id

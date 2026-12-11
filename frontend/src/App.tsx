@@ -15,6 +15,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  XCircle,
 } from 'lucide-react';
 import { api } from './lib/api';
 import { usePlayerShortcuts } from './lib/usePlayerShortcuts';
@@ -252,7 +253,13 @@ export default function App() {
 
   // Poll job progress
   useEffect(() => {
-    if (!activeJob || activeJob.status === 'completed' || activeJob.status === 'failed') return;
+    if (
+      !activeJob ||
+      activeJob.status === 'completed' ||
+      activeJob.status === 'failed' ||
+      activeJob.status === 'cancelled'
+    )
+      return;
     const timer = window.setTimeout(async () => {
       try {
         const next = await api.getJobStatus(activeJob.job_id);
@@ -409,6 +416,16 @@ export default function App() {
     });
     const initStatus = await api.getJobStatus(res.job_id);
     setActiveJob(initStatus);
+  };
+
+  const handleCancelAnalysis = async () => {
+    if (!activeJob) return;
+    try {
+      const updated = await api.cancelJob(activeJob.job_id);
+      setActiveJob(updated);
+    } catch {
+      // ignore if job already ended
+    }
   };
 
   const handleDeleteProject = async (pid: string, e: React.MouseEvent) => {
@@ -755,41 +772,74 @@ export default function App() {
                     </div>
                   )}
 
-                  <button
-                    disabled={!selectedFile || isJobRunning}
-                    onClick={handleStartAnalysis}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
-                  >
-                    {isJobRunning ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" /> ELABORAZIONE IN CORSO...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-4 w-4" /> GENERA CANZONIERE
-                      </>
-                    )}
-                  </button>
+                  {isJobRunning ? (
+                    <button
+                      disabled={Boolean(activeJob?.cancel_requested)}
+                      onClick={handleCancelAnalysis}
+                      title="Clicca per annullare la generazione in corso"
+                      className={`group flex w-full items-center justify-center gap-2 rounded-xl border py-3 text-sm font-black shadow-lg transition ${
+                        activeJob?.cancel_requested
+                          ? 'cursor-wait border-red-500/40 bg-red-950/60 text-red-300'
+                          : 'cursor-pointer border-[#FFD300]/50 bg-[#FFD300]/15 text-[#FFD300] hover:border-red-500 hover:bg-red-600 hover:text-white'
+                      }`}
+                    >
+                      {activeJob?.cancel_requested ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" /> ANNULLAMENTO IN CORSO...
+                        </>
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center gap-2 group-hover:hidden">
+                            <Loader2 className="h-4 w-4 animate-spin" /> ELABORAZIONE IN CORSO...
+                          </span>
+                          <span className="hidden items-center gap-2 group-hover:inline-flex">
+                            <XCircle className="h-4 w-4" /> ANNULLA GENERAZIONE
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      disabled={!selectedFile}
+                      onClick={handleStartAnalysis}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Sparkles className="h-4 w-4" /> GENERA CANZONIERE
+                    </button>
+                  )}
                 </div>
 
                 {/* 3. Live 5-Step Progress Card */}
                 {activeJob && (
                   <div className="rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
-                    <div className="mb-2 flex items-center justify-between">
+                    <div className="mb-2 flex items-center justify-between gap-2">
                       <span
                         className={`font-bold ${
                           activeJob.status === 'failed'
                             ? 'text-red-400'
                             : activeJob.status === 'completed'
                             ? 'text-emerald-400'
+                            : activeJob.status === 'cancelled'
+                            ? 'text-zinc-400'
                             : 'text-[#FFD300]'
                         }`}
                       >
                         {activeJob.message}
                       </span>
-                      <span className="font-mono text-[11px] text-zinc-400">
-                        {activeJob.elapsed_sec.toFixed(0)}s
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {isJobRunning && !activeJob.cancel_requested && (
+                          <button
+                            onClick={handleCancelAnalysis}
+                            title="Annulla elaborazione"
+                            className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-950/40 px-2 py-0.5 text-[10px] font-bold text-red-300 transition hover:border-red-500 hover:bg-red-600 hover:text-white"
+                          >
+                            <XCircle className="h-3 w-3" /> Annulla
+                          </button>
+                        )}
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          {activeJob.elapsed_sec.toFixed(0)}s
+                        </span>
+                      </div>
                     </div>
 
                     <div className="mb-2.5 h-2 overflow-hidden rounded-full bg-zinc-800">
@@ -799,6 +849,8 @@ export default function App() {
                             ? 'bg-red-500'
                             : activeJob.status === 'completed'
                             ? 'bg-emerald-500'
+                            : activeJob.status === 'cancelled'
+                            ? 'bg-zinc-600'
                             : 'bg-[#FFD300]'
                         }`}
                         style={{ width: `${Math.round(activeJob.progress * 100)}%` }}

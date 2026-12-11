@@ -1167,3 +1167,90 @@ class TestV062Fixes:
         assert WhisperTranscriber._clean_word_text("meeeeeeeeeeeeee") == "mee"
         assert WhisperTranscriber._clean_word_text("free") == "free"
         assert WhisperTranscriber._clean_word_text("tutto") == "tutto"
+
+    def test_job_cancel_endpoint_and_cooperative_abort(self, tmp_path: Path):
+        """
+        Verifica:
+          1) POST /api/jobs/nonexistent/cancel -> 404.
+          2) cancel_job su job in coda -> status immediato 'cancelled' e cancel_requested=True.
+          3) POST /api/jobs/{job_id}/cancel su job di analisi in esecuzione -> interrompe
+             cooperativamente tra le fasi, libera memoria e NON salva alcun progetto corrotto.
+        """
+        import threading
+        import time
+        from ghepensai.model_manager import ModelManager
+        from ghepensai.server.app import create_app
+        from ghepensai.server.jobs import JobStatus, PipelineJobManager
+        from ghepensai.server.store import ProjectStore
+
+        store = ProjectStore(projects_dir=tmp_path / "projects")
+        mm = ModelManager(models_dir=tmp_path / "models")
+        jm = PipelineJobManager(store=store, model_manager=mm)
+        app = create_app(store=store, model_manager=mm, job_manager=jm, auto_shutdown=False)
+        client = TestClient(app)
+
+        # 1) 404 su job inesistente
+        r404 = client.post("/api/jobs/does_not_exist/cancel")
+        assert r404.status_code == 404
+
+        # 2) Cancellazione immediata di un job in coda (queued)
+        jm._jobs["queued_1"] = JobStatus(job_id="queued_1", kind="analyze", status="queued")
+        jm._cancel_events["queued_1"] = threading.Event()
+        rq = client.post("/api/jobs/queued_1/cancel")
+        assert rq.status_code == 200
+        body_q = rq.json()
+        assert body_q["status"] == "cancelled"
+        assert body_q["cancel_requested"] is True
+
+        # 3) Cancellazione cooperativa di un job in esecuzione
+        entered_phase1 = threading.Event()
+        release_phase1 = threading.Event()
+        separate_called = False
+
+        def _blocking_load_audio(path):
+            entered_phase1.set()
+            release_phase1.wait(timeout=5.0)
+            from types import SimpleNamespace
+            return SimpleNamespace(duration_seconds=10.0, sample_rate=44100, path=Path(path))
+
+        def _should_not_run(*args, **kwargs):
+            nonlocal separate_called
+            separate_called = True
+            raise AssertionError("separate_for_songbook non deve mai partire dopo cancel!")
+
+        wav_path = tmp_path / "cancel_song.wav"
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes((np.zeros(16000, dtype=np.int16)).tobytes())
+
+        with (
+            patch("ghepensai.separator.audio_io.load_audio", side_effect=_blocking_load_audio),
+            patch(
+                "ghepensai.separator.roformer_adapter.SmartAudioSeparator.separate_for_songbook",
+                side_effect=_should_not_run,
+            ),
+        ):
+            job_id = jm.submit_analysis(audio_path=wav_path, title="Cancel Test")
+            assert entered_phase1.wait(timeout=3.0), "Il worker non è entrato nella Fase 1"
+
+            rc = client.post(f"/api/jobs/{job_id}/cancel")
+            assert rc.status_code == 200
+            assert rc.json()["cancel_requested"] is True
+
+            release_phase1.set()
+
+            final_status = None
+            for _ in range(40):
+                st = jm.get_job(job_id)
+                if st and st["status"] in ("cancelled", "completed", "failed"):
+                    final_status = st
+                    break
+                time.sleep(0.05)
+
+        jm.shutdown()
+        assert final_status is not None
+        assert final_status["status"] == "cancelled"
+        assert separate_called is False
+        assert store.list_summaries() == []

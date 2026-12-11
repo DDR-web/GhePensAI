@@ -540,6 +540,13 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Job non trovato: {job_id}")
         return status
 
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str) -> dict:
+        status = _job_manager.cancel_job(job_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail=f"Job non trovato: {job_id}")
+        return status
+
     # ── 4. Projects CRUD & HTTP Range Audio Streaming (206) ───────────────
 
     @app.get("/api/projects")

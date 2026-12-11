@@ -37,7 +37,7 @@ export interface ModelItem {
 export interface JobStatus {
   job_id: string;
   kind: 'analyze' | 'model_download' | 'mixer_separate' | 'mixer_dereverb';
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   phase: string;
   progress: number;
   message: string;
@@ -47,6 +47,7 @@ export interface JobStatus {
   session_id?: string | null;
   model_id?: string | null;
   error?: string | null;
+  cancel_requested?: boolean;
 }
 
 export interface ChordCandidate {

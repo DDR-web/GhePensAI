@@ -76,7 +76,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Generator, Optional
+from typing import Callable, Generator, Optional
 
 from ghepensai import config
 from ghepensai.models import Transcript, WordEvent
@@ -285,7 +285,12 @@ class WhisperTranscriber:
 
     # ── Metodo pubblico principale ─────────────────────────────────────────
 
-    def transcribe(self, vocals_path: str | Path) -> Transcript:
+    def transcribe(
+        self,
+        vocals_path: str | Path,
+        *,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Transcript:
         """
         Trascrive la traccia vocals con timestamps per singola parola.
 
@@ -326,7 +331,7 @@ class WhisperTranscriber:
         t0 = time.perf_counter()
 
         try:
-            words, raw_text, info = self._run_transcribe_once(vocals_path)
+            words, raw_text, info = self._run_transcribe_once(vocals_path, cancel_check=cancel_check)
         except Exception as exc:
             if str(self.cfg.device).lower() != "cpu" and _is_cuda_runtime_error(exc):
                 logger.warning(
@@ -339,7 +344,7 @@ class WhisperTranscriber:
                 self.clear_model()
                 self.cfg.device = "cpu"
                 self.cfg.compute_type = "int8"
-                words, raw_text, info = self._run_transcribe_once(vocals_path)
+                words, raw_text, info = self._run_transcribe_once(vocals_path, cancel_check=cancel_check)
             else:
                 raise
 
@@ -467,7 +472,12 @@ class WhisperTranscriber:
             logger.debug("Vocal-Island VAD saltato (uso percorso standard): %s", exc)
             return None
 
-    def _run_transcribe_once(self, vocals_path: Path):
+    def _run_transcribe_once(
+        self,
+        vocals_path: Path,
+        *,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ):
         """
         Esegue caricamento modello, invocazione `model.transcribe()` (con Vocal-Island VAD
         su tracce lunghe > 35s per evitare salti dopo gli assoli), consumo del generator
@@ -532,6 +542,13 @@ class WhisperTranscriber:
             all_words: list[WordEvent] = []
             all_texts: list[str] = []
             for idx in range(len(islands)):
+                if cancel_check is not None and cancel_check():
+                    logger.info("Vocal-Island VAD interrotto su richiesta di annullamento.")
+                    return [], "", SimpleNamespace(
+                        language=detected_lang or "en",
+                        language_probability=detected_lang_prob,
+                        duration=total_dur,
+                    )
                 if idx in island_results:
                     isl_words, isl_text = island_results[idx]
                 else:
@@ -909,6 +926,7 @@ def transcribe_vocals(
     min_word_probability: float = 0.10,
     condition_on_previous_text: bool = False,
     dialect_glossary: Optional[str] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Transcript:
     """
     Entry point semplificato per la trascrizione vocale (v3.0).
@@ -928,7 +946,7 @@ def transcribe_vocals(
 
     transcriber = WhisperTranscriber(cfg)
     try:
-        return transcriber.transcribe(vocals_path)
+        return transcriber.transcribe(vocals_path, cancel_check=cancel_check)
     finally:
         transcriber.clear_model()
 

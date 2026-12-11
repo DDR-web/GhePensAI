@@ -21,6 +21,7 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  XCircle,
   Wand2,
   Waves,
   Wind,
@@ -376,7 +377,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   // Polling job (separazione 6-stem o AI De-Reverb)
   useEffect(() => {
-    if (!activeJob || activeJob.status === 'completed' || activeJob.status === 'failed') return;
+    if (
+      !activeJob ||
+      activeJob.status === 'completed' ||
+      activeJob.status === 'failed' ||
+      activeJob.status === 'cancelled'
+    )
+      return;
     const timer = window.setInterval(async () => {
       try {
         const st = await api.getJobStatus(activeJob.job_id);
@@ -395,8 +402,11 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 : '6 tracce separate e pronte nel Mini-Mixer!'
             );
           }
-        } else if (st.status === 'failed') {
+        } else if (st.status === 'failed' || st.status === 'cancelled') {
           window.clearInterval(timer);
+          if (st.status === 'cancelled') {
+            showToast('Elaborazione annullata.');
+          }
         }
       } catch {
         // retry next tick
@@ -404,6 +414,16 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     }, 900);
     return () => window.clearInterval(timer);
   }, [activeJob, refreshSessions, showToast]);
+
+  const handleCancelMixerJob = async () => {
+    if (!activeJob) return;
+    try {
+      const updated = await api.cancelJob(activeJob.job_id);
+      setActiveJob(updated);
+    } catch {
+      // ignore if already finished
+    }
+  };
 
   // Persistenza debounced su backend ad ogni modifica di fader/knob
   const persistStateDebounced = useCallback(
@@ -805,21 +825,41 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               <span>Asciuga rimbombo sala prove (AI De-Reverb)</span>
             </label>
 
-            <button
-              disabled={!selectedFile || isJobRunning}
-              onClick={handleStartSeparation}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {isJobRunning ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> SEPARAZIONE IN CORSO...
-                </>
-              ) : (
-                <>
-                  <Sliders className="h-4 w-4" /> SEPARA 6 TRACCE
-                </>
-              )}
-            </button>
+            {isJobRunning ? (
+              <button
+                disabled={Boolean(activeJob?.cancel_requested)}
+                onClick={handleCancelMixerJob}
+                title="Clicca per annullare la separazione in corso"
+                className={`group flex w-full items-center justify-center gap-2 rounded-xl border py-3 text-sm font-black shadow-lg transition ${
+                  activeJob?.cancel_requested
+                    ? 'cursor-wait border-red-500/40 bg-red-950/60 text-red-300'
+                    : 'cursor-pointer border-[#FFD300]/50 bg-[#FFD300]/15 text-[#FFD300] hover:border-red-500 hover:bg-red-600 hover:text-white'
+                }`}
+              >
+                {activeJob?.cancel_requested ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> ANNULLAMENTO IN CORSO...
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-2 group-hover:hidden">
+                      <Loader2 className="h-4 w-4 animate-spin" /> SEPARAZIONE IN CORSO...
+                    </span>
+                    <span className="hidden items-center gap-2 group-hover:inline-flex">
+                      <XCircle className="h-4 w-4" /> ANNULLA SEPARAZIONE
+                    </span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                disabled={!selectedFile}
+                onClick={handleStartSeparation}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Sliders className="h-4 w-4" /> SEPARA 6 TRACCE
+              </button>
+            )}
 
             {songbookProjects.length > 0 && (
               <div className="border-t border-zinc-800 pt-2.5">
@@ -851,21 +891,34 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
           {/* 3. Live Progress Card */}
           {activeJob && (
             <div className="rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <span
                   className={`font-bold ${
                     activeJob.status === 'failed'
                       ? 'text-red-400'
                       : activeJob.status === 'completed'
                       ? 'text-emerald-400'
+                      : activeJob.status === 'cancelled'
+                      ? 'text-zinc-400'
                       : 'text-[#FFD300]'
                   }`}
                 >
                   {activeJob.message}
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">
-                  {activeJob.elapsed_sec.toFixed(0)}s
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  {isJobRunning && !activeJob.cancel_requested && (
+                    <button
+                      onClick={handleCancelMixerJob}
+                      title="Annulla elaborazione"
+                      className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-950/40 px-2 py-0.5 text-[10px] font-bold text-red-300 transition hover:border-red-500 hover:bg-red-600 hover:text-white"
+                    >
+                      <XCircle className="h-3 w-3" /> Annulla
+                    </button>
+                  )}
+                  <span className="font-mono text-[11px] text-zinc-400">
+                    {activeJob.elapsed_sec.toFixed(0)}s
+                  </span>
+                </div>
               </div>
               <div className="mb-2 h-2 overflow-hidden rounded-full bg-zinc-800">
                 <div
@@ -874,6 +927,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       ? 'bg-red-500'
                       : activeJob.status === 'completed'
                       ? 'bg-emerald-500'
+                      : activeJob.status === 'cancelled'
+                      ? 'bg-zinc-600'
                       : 'bg-[#FFD300]'
                   }`}
                   style={{ width: `${Math.round(activeJob.progress * 100)}%` }}
