@@ -37,13 +37,13 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 
 | Ordine UI | Modulo | Stato | Versione |
 | :---: | :--- | :---: | :---: |
-| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.2-beta` |
-| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.2-beta` |
+| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.3-beta` |
+| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.3-beta` |
 | **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Chitarra, Basso, Piano, Batteria, Voce con player AlphaTab & `.gp5`/MusicXML*) | Pianificata | `v1.0.0` |
 
 ---
 
-## Funzionalità Attive (`v0.6.2-beta`)
+## Funzionalità Attive (`v0.6.3-beta`)
 
 | Categoria | Capacità |
 | --- | --- |
@@ -53,7 +53,7 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 | **Step 2 · Separazione Vocale & Accordi BTC Beat-Sync** | Separazione 2-stem **Mel-Band RoFormer** (*Studio*, `overlap=4` GPU batch) / **Kim_Vocal_2.onnx** (*Portable*), beat/downbeat via **Beat This!** e **Neural BTC 170+** con decodifica **Beat-Synchronous Viterbi**, soglia energetica locale (~20s) per arpeggi intro ad alta dinamica, recupero buchi `"N"` e power chord rapidi su riff metal distorti, durata minima adattiva al BPM, accordi pedale sostenuti su intere strofe e anticipazione sul battere ai confini strofa/ritornello (con **Top-3** e bassi slash `C/E`). |
 | **Step 2 · ASR Cantato & Structure Engine v2** | **Whisper Large-v3-Turbo** di default con **Vocal-Island Silero VAD** (trascrizione indipendente per sezione senza salti dopo assoli lunghi o parole teletrasportate), **preset `Italiano / Milanese (Lombardo)`** con prompt naturale e **glossario dialettale personalizzabile**, pulizia vocali tenute (+ **Qwen3-ASR 1.7B** selezionabile in *Opzioni Avanzate* con Timestamp-Collapse Guard) e **Song Structure Engine v2** (Foote Checkerboard Novelty + strofe numerate cronologicamente `Strofa 1, 2, …`). |
 | **Step 2 · Canzoniere Interattivo, Annulla, PDF On-Demand & Zero-RAM** | Layout stile *Accordi e Spartiti* con **wrap automatico degli accordi su assoli/strumentali lunghi** (UI, PDF, MD), **generazione PDF strettamente on-demand** al clic (con overlay grigio semitrasparente e barra di caricamento), **pulsante Annulla cooperativo** su hover (Canzoniere e Mini-Mixer) con rilascio immediato RAM/VRAM, popover **Top-3 IA**, `C D E` ⇄ `Do Re Mi`, **Traspositore**, **Capotasto Intelligente**, diagrammi SVG Chitarra/Piano, **scorciatoie stile YouTube** (`Spazio`/`K`, `M`, `←`/`→` ±5s, `↑`/`↓` ±5% con HUD) e **spegnimento automatico via WebSocket** (o pulsante **Spegni**) che libera **100% RAM e VRAM** alla chiusura del browser. |
-| **Hardware Auto-Tier** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** e seleziona il tier ottimale (`STUDIO` ≥ 7.5 GB VRAM vs `PORTABLE`), con **pre-caricamento automatico `libcublas.so.12`** dal `.venv` su laptop NVIDIA CUDA e **fallback trasparente `CUDA → CPU int8`** per Whisper in assenza di librerie CUDA runtime. |
+| **Hardware Auto-Tier & Auto-Update** | Rileva automaticamente GPU **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS**, **DirectML** o **CPU** (`STUDIO` ≥ 7.5 GB VRAM vs `PORTABLE`), pre-carica `libcublas.so.12` dal `.venv` su laptop NVIDIA con **fallback trasparente `CUDA → CPU int8`**, e integra **controllo/aggiornamento automatico da GitHub in 1 clic** (100% offline-safe, con modale changelog, protezione di PyTorch/ROCm/CUDA e riavvio automatico). |
 
 ---
 
@@ -127,6 +127,7 @@ GhePensAI/
 ├── assets/                  # Logo (SVG/PNG), screenshot e demo
 ├── ghepensai/
 │   ├── hardware.py          # Rilevamento GPU multi-backend & Auto-Tier (STUDIO / PORTABLE)
+│   ├── updater.py           # Controllo release GitHub (offline-safe) & self-updater 1-clic
 │   ├── model_manager.py     # Registro & cache locale modelli AI
 │   ├── separator/           # Mel-Band RoFormer, BS-RoFormer 6-Stem, AI De-Reverb, HTDemucs
 │   ├── mixer/               # Motore Sala Prove Mini-Mixer (Spotify Pedalboard + -14 LUFS)
@@ -136,7 +137,7 @@ GhePensAI/
 │   ├── server/              # Backend FastAPI locale, WebSocket auto-shutdown, coda job, HTTP 206 streaming
 │   └── cli.py               # CLI Typer (studio, process, check, models, setlist)
 ├── frontend/                # Interfaccia React 19 + TypeScript + Tailwind v4 (dist pre-compilato)
-├── tests/                   # Suite di test pytest (346 test)
+├── tests/                   # Suite di test pytest (350 test)
 ├── run_studio.sh            # Launcher Linux / macOS
 └── run_studio.ps1           # Launcher Windows
 ```
