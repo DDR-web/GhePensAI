@@ -316,15 +316,8 @@ def transform_song_sheet(
                     for cand in cd.candidates:
                         cand.chord_label = _xform(cand.chord_label)
                 line.sync_from_details()
-                if line.chords_above:
-                    new_pos = _deduplicate_line_positions(line.chords_above, line.chord_positions)
-                    line.chord_positions = new_pos
-                    for cd, p in zip(line.chords_detail, new_pos):
-                        cd.char_position = p
             elif line.chords_above:
                 line.chords_above = [_xform(c) for c in line.chords_above]
-                line.chord_positions = _deduplicate_line_positions(
-                    line.chords_above, line.chord_positions
-                )
+
 
     return out

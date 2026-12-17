@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React from 'react';
 import { Mic, Music, Pause, Play, Radio, Volume2, VolumeX } from 'lucide-react';
 import type { AudioStemSource, SongSection } from '../types';
@@ -40,7 +41,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   return (
     <div className="border-t border-zinc-800 bg-[#161616] px-4 py-2.5 shadow-xl">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4">
-        {/* Play / Pause */}
+        {/* Play / Pause */} <Info topic="player" />
         <button
           onClick={onTogglePlay}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFD300] text-black shadow-md transition hover:scale-105 hover:bg-[#FFE344]"
@@ -78,6 +79,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
           />
         </div>
 
+        <Info topic="stems" />
         {/* Stem Switch (Mix / Vocals / Instrumental) */}
         <div className="flex items-center rounded-xl border border-zinc-800 bg-[#101010] p-0.5 text-xs">
           {(

@@ -1,0 +1,234 @@
+"""Trascrizioni locali. Solo il worker pubblica cartelle complete."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import uuid
+from dataclasses import asdict
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+
+from ghepensai.hardware import HardwareBackendManager
+from ghepensai.notation.tablature import TUNINGS, fingering, text_tab
+from ghepensai.separator.audio_io import SUPPORTED_FORMATS
+from ghepensai.server.jobs import PipelineJobManager
+
+
+def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
+    root = jobs.store.projects_dir / "_scores"
+
+    def folder(score_id: str) -> Path:
+        if (
+            not re.fullmatch(r"[a-f0-9]{32}", score_id)
+            or not (root / score_id / "score.json").is_file()
+        ):
+            raise HTTPException(404, "Trascrizione non trovata")
+        return root / score_id
+
+    @app.get("/api/scores")
+    def list_scores():
+        items = []
+        for path in root.glob("[0-9a-f]*/summary.json"):
+            try:
+                items.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue
+        return {"scores": sorted(items, key=lambda x: x["created_at"], reverse=True)}
+
+    def read_score(score_id: str):
+        return json.loads((folder(score_id) / "score.json").read_text(encoding="utf-8"))
+
+    @app.get("/api/scores/{score_id}")
+    def get_score(score_id: str):
+        score = read_score(score_id)
+        score["tabs"] = {
+            key: dict(name=t.name, labels=t.labels, positions=fingering(score["notes"], t))
+            for key, t in TUNINGS.items()
+        }
+        return score
+
+    @app.get("/api/scores/{score_id}/tab")
+    def tab(score_id: str, tuning: str = "standard"):
+        if tuning not in TUNINGS:
+            raise HTTPException(422, "Accordatura non supportata")
+        data = text_tab(read_score(score_id), TUNINGS[tuning])
+        return PlainTextResponse(
+            data,
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.txt"'},
+        )
+
+    @app.get("/api/scores/{score_id}/musicxml")
+    def export_musicxml(score_id: str, tuning: str = "standard"):
+        from ghepensai.notation.musicxml import musicxml
+
+        if tuning not in TUNINGS:
+            raise HTTPException(422, "Accordatura non supportata")
+        score = read_score(score_id)
+        if not score.get("rhythm"):
+            raise HTTPException(409, "Griglia ritmica assente. Ricalcola note e battute.")
+        return Response(
+            musicxml(score, TUNINGS[tuning]),
+            media_type="application/vnd.recordare.musicxml+xml",
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.musicxml"'},
+        )
+
+    @app.get("/api/scores/{score_id}/audio")
+    def audio(score_id: str):
+        return FileResponse(folder(score_id) / "bass.wav", media_type="audio/wav")
+
+    @app.get("/api/scores/{score_id}/midi")
+    def midi(score_id: str):
+        return FileResponse(
+            folder(score_id) / "bass.mid",
+            media_type="audio/midi",
+            filename=f"basso-{score_id[:8]}.mid",
+        )
+
+    @app.delete("/api/scores/{score_id}")
+    def delete_score(score_id: str):
+        shutil.rmtree(folder(score_id))
+        return {"deleted": True}
+
+    @app.post("/api/scores/transcribe")
+    def submit(
+        source: Literal["mix", "bass", "mixer", "saved"] = Form(...),
+        neural_beats: bool = Form(True),
+        instrument: Literal["bass"] = Form("bass"),
+        tier: Literal["auto", "studio", "portable"] = Form("auto"),
+        session_id: str = Form(""),
+        file: UploadFile | None = File(None),
+    ):
+        score_id = uuid.uuid4().hex
+        stage = root / f".{score_id}"
+        rhythm_path = None
+        if source == "saved":
+            if file:
+                raise HTTPException(400, "Seleziona solo una trascrizione")
+            path = folder(session_id) / "bass.wav"
+            title = read_score(session_id)["title"]
+            tier_used = None
+        elif source == "mixer":
+            if file or not re.fullmatch(r"[\w-]+", session_id):
+                raise HTTPException(400, "Seleziona una sessione Mixer")
+            session = jobs.mixer_store.get(session_id)
+            if not session or not Path(session.stems.get("bass", "")).is_file():
+                raise HTTPException(404, "Stem di basso non disponibile nella sessione")
+            path = Path(session.stems["bass"])
+            title = session.title
+            for candidate in (session.source_audio, session.stems.get("drums")):
+                if candidate and Path(candidate).is_file() and Path(candidate).suffix.lower() == ".wav":
+                    rhythm_path = Path(candidate)
+                    break
+            tier_used = session.tier_used
+        else:
+            if not file or session_id:
+                raise HTTPException(400, "Seleziona un file audio")
+            name = Path(file.filename or "")
+            if name.suffix.lower() not in SUPPORTED_FORMATS or not file.size:
+                raise HTTPException(400, "Formato audio non supportato o file vuoto")
+            path = stage / ("input" + name.suffix.lower())
+            title = name.stem
+            tier_used = HardwareBackendManager.resolve_tier(tier).value
+        stage.mkdir(parents=True)
+        try:
+            if file:
+                with path.open("wb") as stream:
+                    shutil.copyfileobj(file.file, stream)
+            job_id = jobs.submit_score(score_id, path, title, source, tier_used, stage,
+                                       rhythm_path, neural_beats)
+        except Exception:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
+        return {"job_id": job_id, "score_id": score_id}
+
+
+def run_bass(path, title, source, tier, stage, score_id, check, report,
+             rhythm_path=None, neural_beats=True):
+    from datetime import datetime, timezone
+
+    import soundfile as sf
+
+    from ghepensai.chord_detector.bpm import BPMAnalyzer
+    from ghepensai.notation.rhythm import quantize
+    from ghepensai.notation.bass import transcribe
+    from ghepensai.notation.midi import write_midi
+    from ghepensai.separator.audio_io import load_audio
+    from ghepensai.separator.roformer_adapter import SmartAudioSeparator
+
+    work = stage / "work"
+    work.mkdir()
+    engine = "mixer" if source == "mixer" else "isolated"
+    report("load", 0.05, "Preparazione audio…")
+    if source == "mix":
+        info = load_audio(path, cache_dir=work)
+        check()
+        report("separation", 0.12, "Separazione del basso · " + tier.upper())
+        try:
+            stems, engine = SmartAudioSeparator(
+                cache_dir=work, allow_fallback=False
+            ).separate_6stems(info, tier=tier)
+        finally:
+            HardwareBackendManager.clear_memory()
+        check()
+        if "bass" not in stems:
+            raise ValueError("Il separatore non ha prodotto lo stem di basso")
+        stem = Path(stems["bass"])
+        rhythm_path = info.wav_path
+    elif path.suffix.lower() == ".wav":
+        stem = path
+    else:
+        stem = load_audio(path, cache_dir=work, normalize=False).wav_path
+    check()
+    start = 0.60 if source == "mix" else 0.10
+    analyzer = BPMAnalyzer()
+    analyzer.use_beat_this &= neural_beats
+    report("beats", start, "Analisi delle pulsazioni e degli inizi di battuta…")
+    try:
+        tempo = analyzer.analyze_file(str(rhythm_path or stem))
+    finally:
+        HardwareBackendManager.clear_memory()
+    check()
+    start += 0.13
+
+    def progress(fraction):
+        report(
+            "pitch", start + (0.94 - start) * fraction, f"Trascrizione basso · pYIN {fraction:.0%}"
+        )
+
+    progress(0)
+    audio, rate = sf.read(stem, dtype="float32")
+    check()
+    sf.write(stage / "bass.wav", audio, rate, subtype="PCM_16")
+    performance = transcribe(audio, rate, check=check, progress=progress)
+    check()
+    report("export", 0.96, "Quantizzazione della TAB e salvataggio MIDI…")
+    rhythm = quantize(performance, tempo.beat_times, tempo.downbeat_times, tempo.engine)
+    check()
+    if rhythm is None and tempo.engine == "Beat This!":
+        report("export", 0.97, "Griglia incerta, verifica del ritmo con librosa…")
+        fallback = BPMAnalyzer(use_beat_this=False).analyze_file(str(rhythm_path or stem))
+        check()
+        rhythm = quantize(performance, fallback.beat_times, fallback.downbeat_times, fallback.engine)
+    write_midi(performance, stage / "bass.mid")
+    summary = dict(
+        score_id=score_id,
+        title=title,
+        instrument="bass",
+        source=source,
+        tier_used=tier if source != "bass" else None,
+        separation_engine=engine,
+        duration=performance.duration,
+        note_count=len(performance.notes),
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    for name, result in (("summary", summary), ("score", {**summary, **asdict(performance), "rhythm": rhythm})):
+        (stage / f"{name}.json").write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
+    if source in ("mix", "bass"):
+        path.unlink()
+    shutil.rmtree(work)
+    check()

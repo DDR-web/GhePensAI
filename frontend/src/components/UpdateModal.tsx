@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React from 'react';
 import {
   AlertTriangle,
@@ -76,7 +77,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   ? 'Nuovo aggiornamento disponibile'
                   : updateInfo?.offline
                   ? 'Modalità offline'
-                  : 'GhePensAI Studio è aggiornato'}
+                  : 'GhePensAI Studio è aggiornato'} <Info topic="update" />
               </h2>
               {updateInfo && (
                 <p className="font-mono text-[11px] text-zinc-400">

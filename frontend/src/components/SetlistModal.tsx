@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React, { useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, Download, Loader2, X } from 'lucide-react';
 import { api } from '../lib/api';
@@ -77,7 +78,7 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
           <div className="flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-[#FFD300]" />
             <div>
-              <h2 className="text-lg font-bold">Compilatore Setlist PDF</h2>
+              <h2 className="text-lg font-bold">Compilatore Setlist PDF <Info topic="setlist" /></h2>
               <p className="text-xs text-zinc-400">
                 Unisce più canzonieri in un unico libro A4 con indice automatico (Notazione: {notation === 'it' ? 'Do-Re-Mi' : 'C-D-E'}).
               </p>

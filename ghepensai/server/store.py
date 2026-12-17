@@ -130,6 +130,7 @@ class MixerStore:
                         "tier_used": sess.tier_used,
                         "separation_engine": sess.separation_engine,
                         "stems_count": len(sess.stems),
+                        "has_bass": Path(sess.stems.get("bass", "")).is_file(),
                         "has_dereverb": len(sess.dereverbed_stems) > 0,
                         "preset": sess.mixer_state.preset,
                         "linked_project_id": sess.linked_project_id,

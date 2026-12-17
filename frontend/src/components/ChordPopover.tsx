@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Play, Trash2, X } from 'lucide-react';
 import type { AlignedChord, NotationMode, VocabMode } from '../types';
@@ -83,7 +84,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Modifica Rapida Accordo (100% Precisione)
+              Modifica rapida accordo <Info topic="chords" />
             </p>
             <h3 className={`text-xl font-black ${lightMode ? 'text-red-700' : 'text-[#FFD300]'}`}>
               {displayCurrent}
@@ -110,7 +111,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
         <div className="mb-4 grid grid-cols-[1fr_auto] items-start gap-3">
           <div>
             <p className="mb-2 text-xs font-semibold text-zinc-400">
-              Top-3 Ipotesi Rete Neurale BTC:
+              Accordi suggeriti
             </p>
             <div className="flex flex-col gap-1.5">
               {candidates.slice(0, 3).map((cand, idx) => {
@@ -165,9 +166,9 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
         {/* Sposta Sillaba ← / → */}
         <div className="mb-4 rounded-xl border border-zinc-700/60 bg-black/20 p-3">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span className="font-semibold text-zinc-400">Posizione sulla sillaba</span>
+            <span className="font-semibold text-zinc-400">Posizione nel testo</span>
             <span className="font-mono text-[11px] text-zinc-400">
-              Colonna {chord.char_position}
+              Colonna {chord.char_position + 1}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -175,7 +176,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
               onClick={() => onMovePosition(chord.id, Math.max(0, chord.char_position - 1))}
               className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-[#FFD300] hover:text-[#FFD300]"
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> Sposta a Sinistra
+              <ArrowLeft className="h-3.5 w-3.5" /> Un carattere a sinistra
             </button>
             <button
               onClick={() =>
@@ -183,7 +184,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
               }
               className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-[#FFD300] hover:text-[#FFD300]"
             >
-              Sposta a Destra <ArrowRight className="h-3.5 w-3.5" />
+              Un carattere a destra <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>

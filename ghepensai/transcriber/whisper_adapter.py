@@ -710,8 +710,13 @@ class WhisperTranscriber:
         )
         t0 = time.perf_counter()
 
+        from ghepensai.download_progress import progress_sink, whisper_snapshot
+
+        model_source = self.cfg.model_size
+        if progress_sink.get() is not None and not Path(model_source).is_dir():
+            model_source = whisper_snapshot(model_source, self.cfg.download_root)
         model = WhisperModel(
-            self.cfg.model_size,
+            model_source,
             device=self.cfg.device,
             compute_type=self.cfg.compute_type,
             cpu_threads=self.cfg.cpu_threads,

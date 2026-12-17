@@ -149,12 +149,17 @@ class NeuralBTCChordRecognizer:
         if self._model is not None:
             return
 
-        from huggingface_hub import snapshot_download
+        from ghepensai.download_progress import snapshot_download
 
         t0 = time.perf_counter()
-        repo_root = Path(
-            snapshot_download(self.repo_id, cache_dir=str(self.cache_dir))
-        )
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        try:
+            repo_root = Path(snapshot_download(
+                self.repo_id, cache_dir=str(self.cache_dir), local_files_only=True
+            ))
+        except LocalEntryNotFoundError:
+            repo_root = Path(snapshot_download(self.repo_id, cache_dir=str(self.cache_dir)))
         if str(repo_root) not in sys.path:
             sys.path.insert(0, str(repo_root))
 
@@ -835,6 +840,18 @@ class NeuralBTCChordRecognizer:
                 if b_dists[min_b] <= snap_tolerance:
                     new_start = float(beat_times[min_b])
 
+            # Allinea il confine condiviso una sola volta. Non anticipare un
+            # attacco attraverso una pausa e non annullare un cambio rapido.
+            if snapped:
+                prev = snapped[-1]
+                gap = ev.start_time - prev.end_time
+                if gap <= 1e-4:
+                    if new_start <= prev.start_time + 0.05 or new_start >= ev.end_time - 0.05:
+                        new_start = ev.start_time
+                    if new_start > prev.start_time:
+                        prev.end_time = round(new_start, 4)
+                elif new_start < ev.start_time:
+                    new_start = ev.start_time
             new_end = ev.end_time
             if new_end <= new_start + 0.05:
                 new_start = ev.start_time

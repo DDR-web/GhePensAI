@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ghepensai import config
+from ghepensai.download_progress import progress_sink
 from ghepensai.hardware import HardwareBackendManager
 from ghepensai.model_manager import ModelManager
 from ghepensai.models import MixerSession, SongProject
@@ -38,7 +39,7 @@ class JobCancelledError(Exception):
 @dataclass
 class JobStatus:
     job_id: str
-    kind: str  # "analyze" | "model_download" | "mixer_separate" | "mixer_dereverb"
+    kind: str  # "score_transcribe" | "analyze" | "model_download" | "mixer_separate" | "mixer_dereverb"
     status: str = "queued"  # queued | running | completed | failed | cancelled
     phase: str = "init"
     progress: float = 0.0
@@ -51,6 +52,7 @@ class JobStatus:
     model_id: Optional[str] = None
     error: Optional[str] = None
     cancel_requested: bool = False
+    download: dict | None = None
 
     def to_dict(self) -> dict:
         elapsed = (
@@ -72,6 +74,7 @@ class JobStatus:
             "model_id": self.model_id,
             "error": self.error,
             "cancel_requested": self.cancel_requested,
+            "download": self.download,
         }
 
 
@@ -93,6 +96,17 @@ class PipelineJobManager:
         self._cancel_events: dict[str, threading.Event] = {}
         self._futures: dict[str, Future] = {}
         self._lock = threading.Lock()
+
+    def _run_with_download_progress(self, job_id, work, /, *args, **kwargs):
+        def publish(state):
+            with self._lock:
+                self._jobs[job_id].download = state
+
+        token = progress_sink.set(publish)
+        try:
+            return work(*args, **kwargs)
+        finally:
+            progress_sink.reset(token)
 
     def get_job(self, job_id: str) -> Optional[dict]:
         with self._lock:
@@ -190,6 +204,64 @@ class PipelineJobManager:
             if job.status in ("completed", "failed", "cancelled"):
                 job.elapsed_sec = round(time.perf_counter() - job.started_at, 1)
 
+    def submit_score(
+        self, score_id: str, path: Path, title: str, source: str, tier: str, stage: Path,
+        rhythm_path: Path | None = None, neural_beats: bool = True,
+    ) -> str:
+        import shutil
+        from ghepensai.server.scores import run_bass
+
+        job = JobStatus(job_id=score_id, kind="score_transcribe", message="Basso in coda…")
+        cancel = threading.Event()
+
+        def report(phase: str, progress: float, message: str) -> None:
+            self._check_cancelled(score_id)
+            previous = self.get_job(score_id)
+            self._update(
+                score_id, phase=phase, progress=progress, message=message,
+                log_line=message if previous and previous["phase"] != phase else None,
+            )
+
+        def worker() -> None:
+            try:
+                self._check_cancelled(score_id)
+                self._update(score_id, status="running")
+                if source == "mix":
+                    plan = self.model_manager.plan("mix", tier, False, "whisper")
+                    for model in plan["models"]:
+                        if not model["downloaded"]:
+                            report("download", .03, f"Download {model['display_name']}…")
+                            self.model_manager.download_model(model["id"])
+                            self._check_cancelled(score_id)
+                run_bass(
+                    path, title, source, tier, stage, score_id,
+                    lambda: self._check_cancelled(score_id), report, rhythm_path, neural_beats,
+                )
+                # Non accettare un annullamento tra la pubblicazione e lo stato finale.
+                with self._lock:
+                    if cancel.is_set():
+                        raise JobCancelledError()
+                    stage.rename(stage.parent / score_id)
+                    job.status, job.phase, job.progress = "completed", "done", 1.0
+                    job.message = "Trascrizione completata"
+                    job.elapsed_sec = round(time.perf_counter() - job.started_at, 1)
+            except Exception as exc:
+                if cancel.is_set() or isinstance(exc, JobCancelledError):
+                    self._update(score_id, status="cancelled", phase="cancelled",
+                                 message="Trascrizione annullata.")
+                else:
+                    logger.exception("Trascrizione basso fallita")
+                    self._update(score_id, status="failed", phase="error",
+                                 message=f"Trascrizione fallita: {exc}", error=str(exc))
+
+        with self._lock:
+            self._jobs[score_id] = job
+            self._cancel_events[score_id] = cancel
+            future = self._executor.submit(self._run_with_download_progress, score_id, worker)
+            self._futures[score_id] = future
+        future.add_done_callback(lambda _: shutil.rmtree(stage, ignore_errors=True))
+        return score_id
+
     def submit_analysis(
         self,
         *,
@@ -220,7 +292,7 @@ class PipelineJobManager:
             self._cancel_events[job_id] = threading.Event()
 
         fut = self._executor.submit(
-            self._run_analysis_pipeline,
+            self._run_with_download_progress, job_id, self._run_analysis_pipeline,
             job_id=job_id,
             project_id=pid,
             audio_path=Path(audio_path),
@@ -264,6 +336,7 @@ class PipelineJobManager:
                     log_line=f"Avvio download modello '{spec.display_name}' ({spec.source})",
                 )
                 out_path = self.model_manager.download_model(model_id)
+                self._check_cancelled(job_id)
                 self._update(
                     job_id,
                     status="completed",
@@ -271,6 +344,8 @@ class PipelineJobManager:
                     message=f"✓ {spec.display_name} pronto in locale!",
                     log_line=f"Download completato: {out_path}",
                 )
+            except JobCancelledError:
+                self._update(job_id, status="cancelled", message="Download annullato.")
             except Exception as exc:
                 logger.exception("Download modello %s fallito:", model_id)
                 self._update(
@@ -281,7 +356,7 @@ class PipelineJobManager:
                     error=str(exc),
                 )
 
-        fut = self._dl_executor.submit(_worker)
+        fut = self._dl_executor.submit(self._run_with_download_progress, job_id, _worker)
         with self._lock:
             self._futures[job_id] = fut
         return job_id
@@ -454,6 +529,7 @@ class PipelineJobManager:
             self._check_cancelled(job_id)
 
             project = SongProject(
+                snap_tolerance_ms=snap_tolerance_ms,
                 project_id=project_id,
                 title=title,
                 created_at=datetime.now().isoformat(),
@@ -525,7 +601,7 @@ class PipelineJobManager:
             self._cancel_events[job_id] = threading.Event()
 
         fut = self._executor.submit(
-            self._run_mixer_separation,
+            self._run_with_download_progress, job_id, self._run_mixer_separation,
             job_id=job_id,
             session_id=sid,
             audio_path=Path(audio_path),
@@ -790,7 +866,7 @@ class PipelineJobManager:
                     error=str(exc),
                 )
 
-        fut = self._executor.submit(_worker)
+        fut = self._executor.submit(self._run_with_download_progress, job_id, _worker)
         with self._lock:
             self._futures[job_id] = fut
         return job_id

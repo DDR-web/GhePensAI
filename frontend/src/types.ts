@@ -61,7 +61,7 @@ export interface ModelItem {
 
 export interface JobStatus {
   job_id: string;
-  kind: 'analyze' | 'model_download' | 'mixer_separate' | 'mixer_dereverb';
+  kind: 'score_transcribe' | 'analyze' | 'model_download' | 'mixer_separate' | 'mixer_dereverb';
   status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   phase: string;
   progress: number;
@@ -73,6 +73,7 @@ export interface JobStatus {
   model_id?: string | null;
   error?: string | null;
   cancel_requested?: boolean;
+  download?: { name: string; received: number; total: number | null; unit: string } | null;
 }
 
 export interface ChordCandidate {
@@ -215,6 +216,7 @@ export interface MixerSessionSummary {
   tier_used: string;
   separation_engine: string;
   stems_count: number;
+  has_bass: boolean;
   has_dereverb: boolean;
   preset: string;
   linked_project_id?: string | null;
@@ -234,4 +236,31 @@ export interface MixerSession {
   dereverb_stats?: Record<string, number>;
   mixer_state: MixerState;
   linked_project_id?: string | null;
+}
+
+export interface ScoreSummary {
+  score_id: string;
+  title: string;
+  created_at: string;
+  duration: number;
+  note_count: number;
+  separation_engine: string;
+  tier_used: PerformanceTier | null;
+}
+
+export interface BassScore extends ScoreSummary {
+  rhythm?: {
+    engine: string;
+    bpm: number;
+    meter: number;
+    ppq: number;
+    bars: {
+      start: number;
+      end: number;
+      beats: number[];
+      events: { note: number | null; offset: number; length: number; label: string; tied: boolean }[];
+    }[];
+  } | null;
+  tabs: Record<string, { name: string; labels: string[]; positions: ([number, number] | null)[] }>;
+  notes: { pitch: number; start: number; end: number; velocity: number; confidence: number }[];
 }

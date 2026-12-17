@@ -69,6 +69,8 @@ class BPMResult:
     ibi_std_ms:     float = 0.0
     downbeat_times: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.float64))
 
+    engine: str = "librosa"
+
     def __repr__(self) -> str:
         return (
             f"BPMResult(bpm={self.bpm:.1f}, confidence={self.confidence:.2f}, "
@@ -113,6 +115,13 @@ class BPMAnalyzer:
         Stima il BPM, i beat e i downbeat sull'intera traccia.
         """
         signal, track_name, track_path = self._select_source_with_path(tracks)
+        return self._analyze(signal, track_name, track_path)
+
+    def analyze_file(self, path: str) -> BPMResult:
+        return self._analyze(self._load_mono(path), "score", path)
+
+    def _analyze(self, signal, track_name, track_path) -> BPMResult:
+        engine = "librosa"
         logger.info("BPM Analysis — sorgente: %s", track_name)
 
         beat_times: Optional[np.ndarray] = None
@@ -131,6 +140,7 @@ class BPMAnalyzer:
                     valid_ibis = ibis[(ibis > 0.20) & (ibis < 2.0)]
                     if len(valid_ibis) > 0:
                         bpm_scalar = float(60.0 / np.median(valid_ibis))
+                        engine = "Beat This!"
 
         # ── Tentativo 2 / Fallback: Librosa beat_track ────────────────────
         if beat_times is None or bpm_scalar <= 0.0:
@@ -156,6 +166,7 @@ class BPMAnalyzer:
             confidence=round(confidence, 3),
             beat_times=beat_times,
             source_track=track_name,
+            engine=engine,
             ibi_std_ms=round(ibi_std_ms, 1),
             downbeat_times=downbeat_times if downbeat_times is not None else np.array([], dtype=np.float64),
         )
@@ -178,12 +189,15 @@ class BPMAnalyzer:
         Ritorna `(beat_times, downbeat_times)` in secondi o None se non disponibile.
         """
         try:
-            from beat_this.inference import File2Beats  # type: ignore[import]
+            from beat_this.inference import CHECKPOINT_URL, File2Beats  # type: ignore[import]
             from ghepensai.hardware import HardwareBackendManager
 
             device = config.BEAT_THIS_DEVICE
             use_fp16 = str(device).startswith("cuda")
             logger.info("Avvio Beat This! (CPJKU) su device=%s (fp16=%s)...", device, use_fp16)
+            from ghepensai.download_progress import prepare_torch_checkpoint
+
+            prepare_torch_checkpoint(CHECKPOINT_URL + "/final0.ckpt", "beat_this-final0.ckpt")
             f2b = File2Beats(checkpoint_path="final0", device=device, float16=use_fp16, dbn=False)
             beats, downbeats = f2b(audio_path)
             del f2b

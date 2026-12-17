@@ -41,9 +41,11 @@ class SmartAudioSeparator:
         self,
         cache_dir: Path = config.CACHE_DIR,
         models_dir: Path = config.MODELS_DIR / "audio_separator",
+        *, allow_fallback: bool = True,
     ) -> None:
         self.cache_dir = Path(cache_dir) / "stems_v3"
         self.models_dir = Path(models_dir)
+        self.allow_fallback = allow_fallback
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.models_dir.mkdir(parents=True, exist_ok=True)
 
@@ -139,11 +141,16 @@ class SmartAudioSeparator:
                     return found, "bs_roformer_6s"
                 raise RuntimeError(f"BS-RoFormer-SW ha prodotto solo {list(found.keys())}")
             except Exception as exc:
+                if not self.allow_fallback:
+                    raise RuntimeError(
+                        "Separazione STUDIO fallita. Verifica il modello o prova PORTABLE. "
+                        + str(exc)
+                    ) from exc
                 logger.warning("BS-RoFormer-SW 6-stem fallito (%s), fallback htdemucs_6s.", exc)
 
         from ghepensai.separator.demucs_adapter import DemucsAdapter
 
-        adapter = DemucsAdapter(model_name="htdemucs_6s", cache_dir=config.CACHE_DIR)
+        adapter = DemucsAdapter(model_name="htdemucs_6s", cache_dir=self.cache_dir.parent)
         try:
             tracks = adapter.separate(audio_info)
         finally:
@@ -189,7 +196,8 @@ class SmartAudioSeparator:
 
         if resolved_tier == PerformanceTier.STUDIO:
             try:
-                from audio_separator.separator import Separator  # type: ignore[import]
+                from ghepensai.download_progress import separator_class
+                Separator = separator_class()
 
                 hw = HardwareBackendManager.detect_profile()
                 info = sf.info(str(src))
@@ -205,6 +213,7 @@ class SmartAudioSeparator:
                     mdxc_params=self._build_mdxc_params(hw),
                 )
                 try:
+                    self._studio_device(sep, hw)
                     sep.load_model(model_filename=config.ROFORMER_DEREVERB)
                     out_files = sep.separate(str(src))
                 finally:
@@ -259,6 +268,17 @@ class SmartAudioSeparator:
         return out_wav, "pedalboard_dereverb"
 
     @staticmethod
+    def _studio_device(sep, hw) -> None:
+        """Mantieni i pesi STUDIO su PC con GPU piccola senza cambiare il device globale."""
+        if hw.accelerator == AcceleratorType.DIRECTML or (
+            hw.accelerator in (AcceleratorType.CUDA, AcceleratorType.ROCM) and hw.vram_gb < 7.5
+        ):
+            sep.torch_device = sep.torch_device_cpu
+            sep.onnx_execution_provider = ["CPUExecutionProvider"]
+            sep.use_autocast = False
+            logger.info("Separazione STUDIO su CPU per memoria o backend GPU limitato")
+
+    @staticmethod
     def _build_mdxc_params(hw) -> dict:
         """
         Configura `mdxc_params` quality-first:
@@ -304,7 +324,8 @@ class SmartAudioSeparator:
         model_filename: str,
         stem_dir: Path,
     ) -> tuple[Path, Path]:
-        from audio_separator.separator import Separator  # type: ignore[import]
+        from ghepensai.download_progress import separator_class
+        Separator = separator_class()
 
         stem_dir.mkdir(parents=True, exist_ok=True)
         hw = HardwareBackendManager.detect_profile()
@@ -322,6 +343,8 @@ class SmartAudioSeparator:
             mdxc_params=self._build_mdxc_params(hw),
         )
         try:
+            if model_filename != config.MDX_PORTABLE_2STEM:
+                self._studio_device(sep, hw)
             sep.load_model(model_filename=model_filename)
             out_files = sep.separate(str(audio_info.wav_path))
         finally:
@@ -359,7 +382,8 @@ class SmartAudioSeparator:
         model_filename: str,
         stem_dir: Path,
     ) -> None:
-        from audio_separator.separator import Separator  # type: ignore[import]
+        from ghepensai.download_progress import separator_class
+        Separator = separator_class()
 
         stem_dir.mkdir(parents=True, exist_ok=True)
         hw = HardwareBackendManager.detect_profile()
@@ -377,6 +401,8 @@ class SmartAudioSeparator:
             mdxc_params=self._build_mdxc_params(hw),
         )
         try:
+            if model_filename != config.MDX_PORTABLE_2STEM:
+                self._studio_device(sep, hw)
             sep.load_model(model_filename=model_filename)
             out_files = sep.separate(str(audio_info.wav_path))
         finally:

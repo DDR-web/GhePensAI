@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -242,6 +243,18 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
     }
   };
 
+  // In caso di vecchi progetti con intervalli sovrapposti vince l’ultimo attacco.
+  const activeChord = useMemo(() => {
+    if (!isPlaying) return;
+    let active: AlignedChord | undefined;
+    for (const section of sheet.sections)
+      for (const line of section.lines)
+        for (const chord of line.chords_detail)
+          if (currentTime >= chord.start_time && currentTime < chord.end_time &&
+              (!active || active.start_time < chord.start_time)) active = chord;
+    return active;
+  }, [sheet, currentTime, isPlaying]);
+
   const renderLine = (line: AlignedLine, secIdx: number, lineIdx: number) => {
     const cleanText = line.line_text
       .replace(' __INSTRUMENTAL_ZONE__', '')
@@ -263,7 +276,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           candidates: [],
         }));
 
-    let cursorCol = 0;
+    const rowEnds: number[] = [];
     const placed = rawDetails.map((cd) => {
       const displayLabel = formatChordForDisplay(cd.chord_label, {
         notation,
@@ -271,14 +284,14 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
         vocabMode,
       });
       const enLabel = toCanonicalEnChord(cd.chord_label, semitones, vocabMode);
-      const col = Math.max(cursorCol, cd.char_position);
-      cursorCol = col + displayLabel.length + 1;
-      const isChordActive =
-        isPlaying && currentTime >= cd.start_time - 0.08 && currentTime <= cd.end_time + 0.08;
-      return { cd, displayLabel, enLabel, col, isChordActive };
+      const col = cd.char_position;
+      let lane = rowEnds.findIndex(end => end <= col);
+      if (lane < 0) lane = rowEnds.length;
+      rowEnds[lane] = col + displayLabel.length + 2;
+      return { cd, displayLabel, enLabel, col, lane, isChordActive: cd === activeChord };
     });
 
-    const minRowCh = Math.max(cleanText.length + 4, cursorCol + 2);
+    const minRowCh = Math.max(cleanText.length + 4, ...rowEnds);
 
     return (
       <div
@@ -314,7 +327,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                         ? 'border-red-300/60 bg-red-50 text-red-700 hover:bg-red-100'
                         : 'border-red-500/20 bg-red-500/5 text-[#FF6B6B] hover:border-[#FFD300]/50 hover:bg-[#FFD300]/15 hover:text-[#FFD300]'
                     }`}
-                    title="Clicca per scegliere tra Top-3 IA"
+                    title="Ascolta e correggi l’accordo"
                   >
                     {displayLabel}
                   </button>
@@ -342,17 +355,17 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                 className="font-sheet relative mb-0.5 select-none"
                 style={{
                   fontSize: `${fontSize}px`,
-                  height: `${Math.round(fontSize * 1.65)}px`,
+                  height: `${Math.round(fontSize * 1.65 * rowEnds.length)}px`,
                   minWidth: `${minRowCh}ch`,
                 }}
               >
-                {placed.map(({ cd, displayLabel, enLabel, col, isChordActive }) => (
+                {placed.map(({ cd, displayLabel, enLabel, col, lane, isChordActive }) => (
                   <button
                     key={cd.id}
                     onClick={() => setEditingChord({ chord: cd, maxLen: cleanText.length })}
                     onMouseEnter={() => setHoveredChord({ en: enLabel, display: displayLabel })}
                     onMouseLeave={() => setHoveredChord(null)}
-                    style={{ left: `${col}ch` }}
+                    style={{ left: `${col}ch`, top: lane * fontSize * 1.65 }}
                     className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
                       isChordActive
                         ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
@@ -360,7 +373,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                         ? 'text-red-700 hover:bg-red-100'
                         : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
                     }`}
-                    title="Clicca per scegliere tra Top-3 IA o spostare sulla sillaba"
+                    title="Ascolta, correggi o sposta l’accordo nel testo"
                   >
                     {displayLabel}
                   </button>
@@ -453,7 +466,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           </button>
         </div>
 
-        {/* Complessità Completi <-> Semplificati */}
+        {/* Complessità Completi <-> Semplificati */} <Info topic="chords" />
         <button
           onClick={() => onVocabModeChange(vocabMode === 'full' ? 'simplified' : 'full')}
           className={`rounded-lg border px-2.5 py-1.5 font-bold transition ${
@@ -503,7 +516,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           </button>
         </div>
 
-        {/* Smart Capo Badge */}
+        {/* Smart Capo Badge */} <Info topic="transpose" />
         {capo && capo.best_fret > 0 && (
           <button
             onClick={handleToggleCapo}
@@ -528,7 +541,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           }`}
         >
           <ScrollText className="h-3.5 w-3.5 text-[#FFD300]" />
-          <span className="font-semibold">Scroll:</span>
+          <span className="font-semibold">Scorrimento <Info topic="scroll" /></span>
           {[0, 1, 2, 3, 4].map((spd) => (
             <button
               key={spd}
@@ -539,7 +552,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                   : 'text-zinc-400 hover:text-current'
               }`}
             >
-              {spd === 0 ? 'Off' : `${spd}×`}
+              {spd === 0 ? 'Auto' : `${spd}×`}
             </button>
           ))}
         </div>
@@ -558,6 +571,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           >
             Diagrammi
           </button>
+          <Info topic="diagrams" />
           {showDiagrams && (
             <button
               onClick={() =>
@@ -599,12 +613,13 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           >
             A+
           </button>
+          <Info topic="view" />
 
           <button
             onClick={onOpenLyricsEditor}
             className="flex items-center gap-1 rounded-lg border border-[#FFD300]/50 bg-[#FFD300]/10 px-2.5 py-1.5 font-bold text-[#FFD300] hover:bg-[#FFD300]/20"
           >
-            <Edit3 className="h-3.5 w-3.5" /> Testo (&lt;1s)
+            <Edit3 className="h-3.5 w-3.5" /> Testo
           </button>
 
           <button
@@ -630,6 +645,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             {copied ? 'Copiato' : 'Copia'}
           </button>
 
+          <Info topic="sheet" />
           <button
             type="button"
             disabled={exportingPdf}
@@ -691,7 +707,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
               </div>
             </div>
             <p className="text-xs text-zinc-500">
-              💡 Clicca su una <strong>parola</strong> per ascoltare da lì · Clicca su un <strong>accordo</strong> per Top-3 IA o sposta sillaba
+              💡 Clicca su una <strong>parola</strong> per ascoltare da lì · Clicca su un <strong>accordo</strong> per correggerlo o spostarlo nel testo
             </p>
           </div>
 

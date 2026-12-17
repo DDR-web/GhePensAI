@@ -28,3 +28,5 @@ frontend/dist/.vite/
 Thumbs.db
 *.swp
 *.swo
+
+/.handoff.md

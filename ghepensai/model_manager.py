@@ -11,7 +11,6 @@ import logging
 import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Optional
 
 from ghepensai import config
 
@@ -25,8 +24,8 @@ class ModelSpec:
     id: str
     display_name: str
     provider: str  # "audio_separator" | "huggingface"
-    source: str    # filename ckpt/onnx o HF repo_id
-    tier: str      # "studio" | "portable" | "both"
+    source: str  # filename ckpt/onnx o HF repo_id
+    tier: str  # "studio" | "portable" | "both"
     role: str
     size_mb_approx: int
     phase_tag: str = "phase1"  # "phase1" | "phase2_3"
@@ -39,8 +38,8 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="audio_separator",
         source=config.ROFORMER_STUDIO_2STEM,
         tier="studio",
-        role="Separazione 2-Stem Voce/Base (SOTA Studio)",
-        size_mb_approx=450,
+        role="Separa la voce dalla base musicale",
+        size_mb_approx=962,
         phase_tag="phase1",
     ),
     "mdx_fast_2stem": ModelSpec(
@@ -49,7 +48,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="audio_separator",
         source=config.MDX_PORTABLE_2STEM,
         tier="portable",
-        role="Separazione 2-Stem Veloce (ONNX Portatile)",
+        role="Separa la voce dalla base con il profilo PORTABLE",
         size_mb_approx=65,
         phase_tag="phase1",
     ),
@@ -59,7 +58,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="huggingface",
         source=config.BTC_NEURAL_REPO,
         tier="both",
-        role="Riconoscimento Neurale Accordi BTC 170+ (Top-3)",
+        role="Riconosce gli accordi e propone fino a tre scelte per ogni cambio",
         size_mb_approx=25,
         phase_tag="phase1",
     ),
@@ -89,9 +88,37 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="huggingface",
         source=config.QWEN_ALIGNER_MODEL,
         tier="both",
-        role="Allineatore Sillabico Millimetrico",
-        size_mb_approx=1250,
+        role="Stima quando vengono cantate le parole del testo",
+        size_mb_approx=1755,
         phase_tag="phase1",
+    ),
+    "htdemucs_6s": ModelSpec(
+        "htdemucs_6s",
+        "HTDemucs 6s",
+        "torch_hub",
+        "5c90dfd2-34c22ccb.th",
+        "portable",
+        "Separazione in 6 tracce per Mixer e Spartiti",
+        53,
+        "phase2_3",
+    ),
+    "beat_this": ModelSpec(
+        "beat_this",
+        "Beat This!",
+        "torch_hub",
+        "beat_this-final0.ckpt",
+        "both",
+        "Battiti e inizi di battuta per Canzoniere e Spartiti",
+        78,
+    ),
+    "whisper_turbo": ModelSpec(
+        "whisper_turbo",
+        "Whisper Large-v3-Turbo",
+        "whisper",
+        "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "both",
+        "Trascrizione del cantato · VAD incluso in faster-whisper",
+        1545,
     ),
     "bs_roformer_6stem": ModelSpec(
         id="bs_roformer_6stem",
@@ -99,8 +126,8 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="audio_separator",
         source=config.ROFORMER_STUDIO_6STEM,
         tier="studio",
-        role="Separazione 6-Stem Sala Prove / Tab (Fase 2-3)",
-        size_mb_approx=520,
+        role="Separazione in 6 tracce per Mixer e Spartiti",
+        size_mb_approx=668,
         phase_tag="phase2_3",
     ),
     "dereverb_roformer": ModelSpec(
@@ -109,8 +136,8 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         provider="audio_separator",
         source=config.ROFORMER_DEREVERB,
         tier="studio",
-        role="Asciuga Rimbombo Sala Prove (Fase 2)",
-        size_mb_approx=430,
+        role="Rimozione del riverbero nel Mixer",
+        size_mb_approx=871,
         phase_tag="phase2_3",
     ),
 }
@@ -138,27 +165,98 @@ class ModelManager:
             Path.home() / ".cache" / "huggingface" / "hub" / folder,
         ]
 
+    def _single_file(self, spec: ModelSpec) -> Path:
+        if spec.provider == "torch_hub":
+            import torch
+
+            return Path(torch.hub.get_dir()) / "checkpoints" / spec.source
+        return self.audio_sep_dir / spec.source
+
+    def _snapshots(self, spec: ModelSpec) -> list[Path]:
+        if spec.provider == "whisper":
+            return [
+                self.models_dir.parent / "whisper" / ("models--" + spec.source.replace("/", "--"))
+            ]
+        if spec.id == "btc_neural_170":
+            return self._hf_repo_dirs(spec.source)[:1]
+        return self._hf_repo_dirs(spec.source)
+
+    def plan(self, operation: str, tier: str, dereverb: bool, asr: str) -> dict:
+        from ghepensai.hardware import HardwareBackendManager
+
+        profile = HardwareBackendManager.resolve_tier(tier).value
+        studio = profile == "studio"
+        ids = []
+        if operation in ("mix", "mixer"):
+            ids.append("bs_roformer_6stem" if studio else "htdemucs_6s")
+        if studio and (operation == "dereverb" or (operation == "mixer" and dereverb)):
+            ids.append("dereverb_roformer")
+        if operation == "rhythm" and config.USE_BEAT_THIS:
+            ids.append("beat_this")
+        if operation == "songbook":
+            ids.extend(
+                [
+                    "mel_band_roformer_2stem" if studio else "mdx_fast_2stem",
+                    "beat_this",
+                    "btc_neural_170",
+                ]
+            )
+            if asr == "qwen3":
+                ids.extend(
+                    ["qwen3_asr_1_7b" if studio else "qwen3_asr_0_6b", "qwen3_forced_aligner"]
+                )
+            elif config.WHISPER_MODEL == "large-v3-turbo":
+                ids.append("whisper_turbo")
+        return {
+            "tier": profile,
+            "models": [
+                {**asdict(self.get_spec(key)), "downloaded": self.is_model_downloaded(key)}
+                for key in ids
+            ],
+        }
+
     def is_model_downloaded(self, model_id: str) -> bool:
         spec = self.get_spec(model_id)
-        if spec.provider == "audio_separator":
-            target = self.audio_sep_dir / spec.source
-            return target.exists() and target.stat().st_size > 1024
-        if spec.provider == "huggingface":
-            for d in self._hf_repo_dirs(spec.source):
-                snapshots = d / "snapshots"
-                if snapshots.exists() and any(snapshots.iterdir()):
+        if spec.provider in ("audio_separator", "torch_hub"):
+            target = self._single_file(spec)
+            if not target.is_file() or target.stat().st_size <= 1024:
+                return False
+            if spec.provider == "audio_separator" and target.suffix == ".ckpt":
+                yaml = target.with_suffix(".yaml")
+                if spec.id == "dereverb_roformer" and "_sdr_" in target.stem:
+                    yaml = target.with_name(target.stem.split("_sdr_")[0] + ".yaml")
+                return yaml.is_file() and yaml.stat().st_size > 0
+            return True
+        for directory in self._snapshots(spec):
+            for snapshot in (directory / "snapshots").glob("*"):
+                if not (snapshot / "config.json").is_file():
+                    continue
+                if spec.provider == "whisper":
+                    required = ["model.bin", "tokenizer.json", "vocabulary.json"]
+                elif spec.id == "btc_neural_170":
+                    required = [
+                        "btc_model_large_voca.pt",
+                        "btc_src/btc_model.py",
+                        "btc_src/features.py",
+                    ]
+                else:
+                    required = ["model.safetensors", "tokenizer_config.json"]
+                if all(
+                    (snapshot / f).is_file() and (snapshot / f).stat().st_size for f in required
+                ):
                     return True
         return False
 
     def get_model_disk_bytes(self, model_id: str) -> int:
         spec = self.get_spec(model_id)
-        if spec.provider == "audio_separator":
-            target = self.audio_sep_dir / spec.source
-            return target.stat().st_size if target.exists() else 0
-        if spec.provider == "huggingface":
-            for d in self._hf_repo_dirs(spec.source):
-                if d.exists():
-                    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+        if spec.provider in ("audio_separator", "torch_hub"):
+            target = self._single_file(spec)
+            return target.stat().st_size if target.is_file() else 0
+        for d in self._snapshots(spec):
+            if d.exists():
+                return sum(
+                    f.stat().st_size for f in {p.resolve() for p in d.rglob("*") if p.is_file()}
+                )
         return 0
 
     def list_models(self) -> list[dict]:
@@ -178,8 +276,30 @@ class ModelManager:
         spec = self.get_spec(model_id)
         logger.info("Avvio download modello '%s' (%s)...", spec.display_name, spec.source)
 
+        if spec.provider == "torch_hub":
+            target = self._single_file(spec)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not self.is_model_downloaded(model_id):
+                if model_id == "beat_this":
+                    from beat_this.inference import CHECKPOINT_URL
+
+                    url, checksum = CHECKPOINT_URL + "/final0.ckpt", None
+                else:
+                    url = "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/" + spec.source
+                    checksum = "34c22ccb"
+                from ghepensai.download_progress import download_file
+
+                download_file(url, target, checksum)
+            return target
+        if spec.provider == "whisper":
+            from ghepensai.download_progress import whisper_snapshot
+
+            return Path(
+                whisper_snapshot("large-v3-turbo", str(self.models_dir.parent / "whisper"))
+            )
         if spec.provider == "audio_separator":
-            from audio_separator.separator import Separator  # type: ignore[import]
+            from ghepensai.download_progress import separator_class
+            Separator = separator_class()
 
             sep = Separator(
                 model_file_dir=str(self.audio_sep_dir),
@@ -191,7 +311,7 @@ class ModelManager:
             return out_path
 
         if spec.provider == "huggingface":
-            from huggingface_hub import snapshot_download
+            from ghepensai.download_progress import snapshot_download
 
             snap_path = snapshot_download(
                 repo_id=spec.source,
@@ -216,8 +336,13 @@ class ModelManager:
             yaml_sidecar = target.with_suffix(".yaml")
             if yaml_sidecar.exists():
                 yaml_sidecar.unlink()
-        elif spec.provider == "huggingface":
-            for d in self._hf_repo_dirs(spec.source):
+        elif spec.provider == "torch_hub":
+            target = self._single_file(spec)
+            if target.is_file():
+                target.unlink()
+                removed = True
+        elif spec.provider in ("huggingface", "whisper"):
+            for d in self._snapshots(spec):
                 if d.exists():
                     shutil.rmtree(d)
                     removed = True

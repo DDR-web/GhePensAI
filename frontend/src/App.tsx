@@ -1,3 +1,5 @@
+import { WorkspaceIntro } from './components/WorkspaceIntro';
+import { Info } from './components/Info';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
@@ -16,7 +18,6 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  XCircle,
 } from 'lucide-react';
 import { api } from './lib/api';
 import { usePlayerShortcuts } from './lib/usePlayerShortcuts';
@@ -37,13 +38,15 @@ import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { LyricsEditorModal } from './components/LyricsEditorModal';
 import { MixerConsole } from './components/MixerConsole';
 import { ModelManagerModal } from './components/ModelManagerModal';
-import { ScoresRoadmapPreview } from './components/RoadmapPreviews';
+import { ScoreWorkspace } from './components/ScoreWorkspace';
+import { CancelJobButton, JobProgressCard } from './components/JobProgress';
+import { ModelNotice } from './components/ModelNotice';
 import { SetlistModal } from './components/SetlistModal';
 import { SongbookCanvas } from './components/SongbookCanvas';
 import { UpdateModal } from './components/UpdateModal';
 
 const LANGUAGES = [
-  { code: 'auto', label: 'Auto-Detection (Qualsiasi Lingua)' },
+  { code: 'auto', label: 'Rileva automaticamente' },
   { code: 'it', label: 'Italiano' },
   { code: 'it-lmo', label: 'Italiano / Milanese (Lombardo)' },
   { code: 'en', label: 'English' },
@@ -58,11 +61,11 @@ const LANGUAGES = [
 ];
 
 const PIPELINE_STEPS = [
-  { key: 'separation', label: '1. 2-Stem AI' },
-  { key: 'beats', label: '2. Beat This!' },
-  { key: 'chords', label: '3. BTC Accordi' },
-  { key: 'lyrics', label: '4. Whisper ASR' },
-  { key: 'structure', label: '5. Canzoniere' },
+  { key: 'separation', label: '1. Tracce' },
+  { key: 'beats', label: '2. Ritmo' },
+  { key: 'chords', label: '3. Accordi' },
+  { key: 'lyrics', label: '4. Testo' },
+  { key: 'structure', label: '5. Foglio' },
 ];
 
 export default function App() {
@@ -70,6 +73,7 @@ export default function App() {
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<SongProject | null>(null);
+  const [bassHandoff, setBassHandoff] = useState<{id: string} | null>(null);
   const [mixerHandoff, setMixerHandoff] = useState<{ sessionId?: string | null; jobId?: string | null }>({});
 
   // Analysis form state
@@ -86,7 +90,6 @@ export default function App() {
 
   // Active job state
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
-  const [showLogs, setShowLogs] = useState(false);
 
   // Songbook display controls
   const [lightMode, setLightMode] = useState(false);
@@ -280,6 +283,7 @@ export default function App() {
         const next = await api.getJobStatus(activeJob.job_id);
         setActiveJob(next);
         if (next.status === 'completed' && next.project_id) {
+          window.dispatchEvent(new Event('models-changed'));
           await loadProjects();
           await openProject(next.project_id);
         }
@@ -483,6 +487,10 @@ export default function App() {
     onVolumeBy: handleVolumeBy,
   });
 
+  useEffect(() => {
+    if (activeTab !== 'songbook') audioRef.current?.pause();
+  }, [activeTab]);
+
   const handleSeekAndPlay = (t: number) => {
     const el = audioRef.current;
     if (!el) return;
@@ -563,9 +571,6 @@ export default function App() {
   }, []);
 
   const isJobRunning = activeJob !== null && (activeJob.status === 'queued' || activeJob.status === 'running');
-  const currentStepIndex = activeJob
-    ? PIPELINE_STEPS.findIndex((s) => s.key === activeJob.phase)
-    : -1;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#121212] text-zinc-100">
@@ -595,7 +600,7 @@ export default function App() {
                 title="Clicca per controllare aggiornamenti su GitHub"
                 className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300] transition hover:bg-zinc-700"
               >
-                {sysInfo?.version || 'v0.6.3-beta'}
+                {sysInfo?.version || 'v0.6.5-beta'}
               </button>
               {updateInfo?.update_available && (
                 <button
@@ -624,7 +629,7 @@ export default function App() {
             [
               { id: 'mixer', label: '1. Sala Prove Mixer', icon: Sliders, badge: null },
               { id: 'songbook', label: '2. Canzoniere AI', icon: Music2, badge: null },
-              { id: 'scores', label: '3. Spartiti & Tab', icon: FileMusic, badge: 'Prossimamente' },
+              { id: 'scores', label: '3. Spartiti & Tab', icon: FileMusic, badge: 'Beta' },
             ] as const
           ).map(({ id, label, icon: Icon, badge }) => (
             <button
@@ -668,7 +673,7 @@ export default function App() {
               <span>{sysInfo.short_badge}</span>
               <span className="rounded bg-black/40 px-1.5 py-0.5 text-[10px] uppercase">
                 {sysInfo.tier}
-              </span>
+              </span> <Info topic="tier" />
             </div>
           )}
 
@@ -698,6 +703,8 @@ export default function App() {
 
       {/* MAIN STUDIO WORKSPACE */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        <ScoreWorkspace active={activeTab === 'scores'} handoff={bassHandoff} sysInfo={sysInfo}
+          shortcuts={!showModelManager && !showSetlistModal && !showLyricsModal && !showUpdateModal} />
         {activeTab === 'mixer' ? (
           <div className="min-h-0 flex-1">
             <MixerConsole
@@ -706,13 +713,10 @@ export default function App() {
               externalSessionId={mixerHandoff.sessionId}
               externalJobId={mixerHandoff.jobId}
               onJobStartedInSongbook={handleJobStartedFromMixer}
+              onSendBass={id => { setBassHandoff({id}); setActiveTab('scores'); }}
             />
           </div>
-        ) : activeTab === 'scores' ? (
-          <div className="flex-1">
-            <ScoresRoadmapPreview />
-          </div>
-        ) : (
+        ) : activeTab === 'scores' ? null : (
           <>
             {/* LEFT SIDEBAR: Upload + Options + Live Job + Saved Library */}
             <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-[#171717] lg:w-96">
@@ -782,7 +786,7 @@ export default function App() {
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="mb-1 block font-semibold text-zinc-400">Lingua</label>
+                      <label className="mb-1 block font-semibold text-zinc-400">Lingua <Info topic="language" /></label>
                       <select
                         value={language}
                         onChange={(e) => setLanguage(e.target.value)}
@@ -796,25 +800,26 @@ export default function App() {
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block font-semibold text-zinc-400">Profilo AI</label>
+                      <label className="mb-1 block font-semibold text-zinc-400">Profilo AI <Info topic="tier" /></label>
                       <select
                         value={tierOverride}
                         onChange={(e) => setTierOverride(e.target.value as 'auto' | PerformanceTier)}
                         className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
                       >
                         <option value="auto">
-                          Auto ({sysInfo?.tier === 'studio' ? 'Studio GPU' : 'Portatile'})
+                          Auto ({sysInfo?.tier === 'studio' ? 'STUDIO' : 'PORTABLE'})
                         </option>
-                        <option value="studio">Studio GPU (Massima Qualità)</option>
-                        <option value="portable">Portatile (Veloce / 0.6B)</option>
+                        <option value="studio">STUDIO · Modelli più grandi</option>
+                        <option value="portable">PORTABLE · Leggero</option>
                       </select>
                     </div>
                   </div>
 
-                  {language === 'it-lmo' && (
+                  <ModelNotice operation="songbook" tier={tierOverride} asr={asrEngine} />
+                  {language === 'it-lmo' && asrEngine === 'whisper' && (
                     <div className="rounded-xl border border-[#FFD300]/30 bg-[#FFD300]/5 p-2.5">
                       <label className="mb-1 block text-[11px] font-semibold text-[#FFD300]">
-                        Glossario dialettale / parole chiave (opzionale)
+                        Parole dialettali (Whisper) <Info topic="glossary" />
                       </label>
                       <input
                         value={dialectGlossary}
@@ -829,7 +834,7 @@ export default function App() {
                     onClick={() => setShowAdvanced((v) => !v)}
                     className="flex w-full items-center justify-between pt-1 text-[11px] font-semibold text-zinc-400 hover:text-white"
                   >
-                    <span>Opzioni Avanzate &amp; Testo Manuale</span>
+                    <span>Opzioni avanzate e testo manuale</span>
                     {showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </button>
 
@@ -837,23 +842,24 @@ export default function App() {
                     <div className="space-y-2.5 border-t border-zinc-800 pt-2.5">
                       <div>
                         <label className="mb-1 block text-[11px] text-zinc-400">
-                          Motore Trascrizione Testo (ASR)
+                          Riconoscimento del cantato <Info topic="asr" />
                         </label>
                         <select
                           value={asrEngine}
                           onChange={(e) => setAsrEngine(e.target.value as AsrEngine)}
                           className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
                         >
-                          <option value="whisper">Whisper Large-v3-Turbo (Consigliato · Qualità)</option>
-                          <option value="qwen3">Qwen3-ASR 1.7B (Sperimentale GPU)</option>
+                          <option value="whisper">Whisper Large-v3-Turbo (consigliato)</option>
+                          <option value="qwen3">Qwen3-ASR (sperimentale)</option>
                         </select>
                       </div>
                       <div>
                         <div className="mb-1 flex justify-between text-[11px]">
-                          <span className="text-zinc-400">Snap Metrico Beat</span>
+                          <span className="text-zinc-400">Aggancio degli accordi al ritmo <Info topic="snap" /></span>
                           <span className="font-mono text-[#FFD300]">{snapMs} ms</span>
                         </div>
                         <input
+                          aria-label="Aggancio degli accordi al ritmo"
                           type="range"
                           min={50}
                           max={250}
@@ -863,20 +869,22 @@ export default function App() {
                           className="w-full accent-[#FFD300]"
                         />
                       </div>
+                      {language !== 'it-lmo' && asrEngine === 'whisper' && (
+                        <div>
+                          <label className="mb-1 block text-[11px] text-zinc-400">
+                            Nomi propri e parole dialettali (Whisper) <Info topic="glossary" />
+                          </label>
+                          <input
+                            value={dialectGlossary}
+                            onChange={(e) => setDialectGlossary(e.target.value)}
+                            placeholder="es. Madunina, minga, nagòt, scarpinocc..."
+                            className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="mb-1 block text-[11px] text-zinc-400">
-                          Glossario dialettale / nomi propri (opzionale):
-                        </label>
-                        <input
-                          value={dialectGlossary}
-                          onChange={(e) => setDialectGlossary(e.target.value)}
-                          placeholder="es. Madunina, minga, nagòt, scarpinocc..."
-                          className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] text-zinc-400">
-                          Testo opzionale da allineare (100% offline):
+                          Testo da allineare (facoltativo) <Info topic="lyrics" />
                         </label>
                         <textarea
                           rows={3}
@@ -890,124 +898,19 @@ export default function App() {
                   )}
 
                   {isJobRunning ? (
-                    <button
-                      disabled={Boolean(activeJob?.cancel_requested)}
-                      onClick={handleCancelAnalysis}
-                      title="Clicca per annullare la generazione in corso"
-                      className={`group flex w-full items-center justify-center gap-2 rounded-xl border py-3 text-sm font-black shadow-lg transition ${
-                        activeJob?.cancel_requested
-                          ? 'cursor-wait border-red-500/40 bg-red-950/60 text-red-300'
-                          : 'cursor-pointer border-[#FFD300]/50 bg-[#FFD300]/15 text-[#FFD300] hover:border-red-500 hover:bg-red-600 hover:text-white'
-                      }`}
-                    >
-                      {activeJob?.cancel_requested ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" /> ANNULLAMENTO IN CORSO...
-                        </>
-                      ) : (
-                        <>
-                          <span className="inline-flex items-center gap-2 group-hover:hidden">
-                            <Loader2 className="h-4 w-4 animate-spin" /> ELABORAZIONE IN CORSO...
-                          </span>
-                          <span className="hidden items-center gap-2 group-hover:inline-flex">
-                            <XCircle className="h-4 w-4" /> ANNULLA GENERAZIONE
-                          </span>
-                        </>
-                      )}
-                    </button>
+                    <CancelJobButton cancelRequested={activeJob?.cancel_requested} onCancel={handleCancelAnalysis} />
                   ) : (
                     <button
                       disabled={!selectedFile}
                       onClick={handleStartAnalysis}
                       className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      <Sparkles className="h-4 w-4" /> GENERA CANZONIERE
+                      <Sparkles className="h-4 w-4" /> Genera canzoniere
                     </button>
                   )}
                 </div>
 
-                {/* 3. Live 5-Step Progress Card */}
-                {activeJob && (
-                  <div className="rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span
-                        className={`font-bold ${
-                          activeJob.status === 'failed'
-                            ? 'text-red-400'
-                            : activeJob.status === 'completed'
-                            ? 'text-emerald-400'
-                            : activeJob.status === 'cancelled'
-                            ? 'text-zinc-400'
-                            : 'text-[#FFD300]'
-                        }`}
-                      >
-                        {activeJob.message}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-2">
-                        {isJobRunning && !activeJob.cancel_requested && (
-                          <button
-                            onClick={handleCancelAnalysis}
-                            title="Annulla elaborazione"
-                            className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-950/40 px-2 py-0.5 text-[10px] font-bold text-red-300 transition hover:border-red-500 hover:bg-red-600 hover:text-white"
-                          >
-                            <XCircle className="h-3 w-3" /> Annulla
-                          </button>
-                        )}
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {activeJob.elapsed_sec.toFixed(0)}s
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mb-2.5 h-2 overflow-hidden rounded-full bg-zinc-800">
-                      <div
-                        className={`h-full transition-all duration-300 ${
-                          activeJob.status === 'failed'
-                            ? 'bg-red-500'
-                            : activeJob.status === 'completed'
-                            ? 'bg-emerald-500'
-                            : activeJob.status === 'cancelled'
-                            ? 'bg-zinc-600'
-                            : 'bg-[#FFD300]'
-                        }`}
-                        style={{ width: `${Math.round(activeJob.progress * 100)}%` }}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-5 gap-1 text-center text-[9px] font-bold">
-                      {PIPELINE_STEPS.map((st, idx) => {
-                        const done = activeJob.status === 'completed' || idx < currentStepIndex;
-                        const active = activeJob.status === 'running' && idx === currentStepIndex;
-                        return (
-                          <div
-                            key={st.key}
-                            className={`rounded py-1 ${
-                              done
-                                ? 'bg-emerald-950/70 text-emerald-400'
-                                : active
-                                ? 'bg-[#FFD300] text-black'
-                                : 'bg-zinc-900 text-zinc-500'
-                            }`}
-                          >
-                            {st.label}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <button
-                      onClick={() => setShowLogs((v) => !v)}
-                      className="mt-2 text-[11px] text-zinc-400 underline hover:text-white"
-                    >
-                      {showLogs ? 'Nascondi log tecnico' : 'Mostra log tecnico'}
-                    </button>
-                    {showLogs && (
-                      <pre className="mt-2 max-h-36 overflow-y-auto rounded-lg bg-black/70 p-2 font-mono text-[10px] text-zinc-300">
-                        {activeJob.logs.join('\n')}
-                      </pre>
-                    )}
-                  </div>
-                )}
+                {activeJob && <JobProgressCard job={activeJob} steps={PIPELINE_STEPS} onCancel={handleCancelAnalysis} />}
 
                 {/* 4. Saved Projects Library */}
                 <div>
@@ -1107,39 +1010,20 @@ export default function App() {
                   />
                 </>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#FFD300] text-3xl font-black text-black shadow-xl">
-                    G
-                  </div>
-                  <h1 className="text-3xl font-black tracking-tight text-white">
-                    Canzoniere AI — GhePensAI Studio
-                  </h1>
-                  <p className="mt-2 max-w-xl text-sm text-zinc-400">
-                    Trascina un file audio nella barra a sinistra per generare un canzoniere{' '}
-                    <strong className="text-zinc-200">100% locale</strong> in qualsiasi lingua, con
-                    accordi neurali <strong>BTC 170+</strong> allineati alla sillaba, player audio
-                    sincronizzato, switch <strong>Do-Re-Mi / C-D-E</strong>, traspositore e diagrammi.
-                  </p>
-                  <div className="mt-6 grid max-w-2xl grid-cols-1 gap-3 text-left sm:grid-cols-3">
-                    <div className="rounded-xl border border-zinc-800 bg-[#181818] p-4">
-                      <p className="text-xs font-bold text-[#FFD300]">1. Separazione 2-Stem</p>
-                      <p className="mt-1 text-xs text-zinc-400">
-                        Mel-Band RoFormer (GPU) o Kim Vocal ONNX (Portatile): voce e base pulitissime in un solo passo.
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-zinc-800 bg-[#181818] p-4">
-                      <p className="text-xs font-bold text-[#FFD300]">2. Accordi BTC + Top-3</p>
-                      <p className="mt-1 text-xs text-zinc-400">
-                        Transformer neurale sincronizzato ai beat di Beat This! con 3 alternative cliccabili per ogni accordo.
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-zinc-800 bg-[#181818] p-4">
-                      <p className="text-xs font-bold text-[#FFD300]">3. Qwen3-ASR Multilingua</p>
-                      <p className="mt-1 text-xs text-zinc-400">
-                        Trascrizione cantato in 52 lingue + ForcedAligner millimetrico completamente offline.
-                      </p>
-                    </div>
-                  </div>
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  <WorkspaceIntro
+                    title="Canzoniere AI"
+                    instruction={isJobRunning
+                      ? 'Analisi in corso. Puoi seguirne i progressi nella barra laterale.'
+                      : selectedFile
+                        ? 'Controlla la lingua del cantato e premi «Genera canzoniere». Se conosci il testo, puoi incollarlo nelle opzioni avanzate.'
+                        : 'Carica un brano per ottenere il testo con gli accordi sopra le parole. Puoi anche riaprire un progetto salvato.'}
+                    steps={[
+                      ['Voce e base', 'La voce serve per riconoscere le parole. La base aiuta a individuare gli accordi e il ritmo.', 'stems'],
+                      ['Cambi di accordo', 'Il programma stima dove cambia l’accordo. Cliccalo per ascoltare il passaggio, correggerlo o spostarlo.', 'chords'],
+                      ['Testo e tempi', (asrEngine === 'qwen3' ? 'Qwen' : 'Whisper') + ' cerca le parole cantate. Con «Testo» puoi correggere i versi e riallineare gli accordi.', 'lyrics'],
+                    ]}
+                  />
                 </div>
               )}
             </main>
@@ -1207,7 +1091,7 @@ export default function App() {
           onClose={() => setShowUpdateModal(false)}
         />
       )}
-      {showModelManager && <ModelManagerModal onClose={() => setShowModelManager(false)} />}
+      <ModelManagerModal open={showModelManager} onClose={() => setShowModelManager(false)} />
       {showSetlistModal && (
         <SetlistModal
           projects={projects}

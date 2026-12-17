@@ -175,8 +175,8 @@ class PDFRenderer:
                         # Accordi in Courier Bold e Rosso scuro per massima leggibilità
                         pdf.set_font("Courier", "B", font_size)
                         pdf.set_text_color(180, 20, 20)
-                        chord_line = _pdf_safe(line.render_chord_line())
-                        pdf.cell(0, line_height, chord_line, new_x="LMARGIN", new_y="NEXT")
+                        for row in line.render_chord_line().splitlines():
+                            pdf.cell(0, line_height, _pdf_safe(row), new_x="LMARGIN", new_y="NEXT")
 
                         pdf.set_font("Courier", "", font_size)
                         pdf.set_text_color(0, 0, 0)
@@ -205,5 +205,5 @@ class PDFRenderer:
                     n_rows = max(1, (len(line.chords_above) + 7) // 8)
                     height += line_height * n_rows
                 else:
-                    height += line_height
+                    height += line_height * len(line.render_chord_line().splitlines())
         return height

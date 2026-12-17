@@ -154,6 +154,29 @@ class AlignerConfig:
 # ---------------------------------------------------------------------------
 
 
+def _italian_anchors(text: str) -> list[int]:
+    """Stima gli attacchi sillabici, senza attribuire tempi acustici alle lettere."""
+    word = text.lower()
+    vowels = [i for i, c in enumerate(word) if c in "aeiouàèéìòóù"]
+    if not vowels or not word.isalpha():
+        return []
+    starts = [0]
+    for left, right in zip(vowels, vowels[1:]):
+        cluster = word[left + 1:right]
+        if not cluster:
+            if word[left] not in "iu" and word[right] not in "iu":
+                starts.append(right)
+            continue
+        # Le doppie si dividono, mentre br, tr, ch, gn, str ecc. restano uniti.
+        onset = 1
+        if cluster.endswith(("br","cr","dr","fr","gr","pr","tr","bl","cl","fl","gl","pl","gn","ch","gh")):
+            onset = 2
+        if len(cluster) > onset and cluster[-onset-1] == "s" and cluster[-onset] != "s":
+            onset += 1
+        starts.append(right - onset)
+    return starts
+
+
 class ChordTextAligner:
     """
     Allineatore testo-accordi con gestione dei quattro edge case principali
@@ -198,6 +221,7 @@ class ChordTextAligner:
                     beat_times,
                     line_index=seg_idx,
                     preselected_chords=seg_chords,
+                    language=transcript.language,
                 )
             )
 
@@ -536,6 +560,7 @@ class ChordTextAligner:
         beat_times:         list[float] | None = None,
         line_index:         int = 0,
         preselected_chords: Optional[list[ChordEvent]] = None,
+        language: str = "",
     ) -> AlignedLine:
         overlapping = (
             preselected_chords
@@ -555,7 +580,7 @@ class ChordTextAligner:
         # Calcola posizioni di carattere per ogni accordo conservando i metadati neurali Top-3
         rich_items: list[tuple[int, ChordEvent]] = []
         for chord in overlapping:
-            pos = self._chord_to_char_position(chord, segment, beat_times)
+            pos = self._chord_to_char_position(chord, segment, beat_times, language)
             if segment.is_instrumental and rich_items and rich_items[-1][1].chord_label == chord.chord_label:
                 continue
             rich_items.append((pos, chord))
@@ -664,6 +689,7 @@ class ChordTextAligner:
         chord:      ChordEvent,
         segment:    _LineSegment,
         beat_times: list[float] | None = None,
+        language: str = "",
     ) -> int:
         t_chord = chord.start_time
 
@@ -697,7 +723,11 @@ class ChordTextAligner:
                 word_dur = word.end_time - word.start_time
                 if word_dur > 0 and word_len > 1:
                     rel = (t_chord - word.start_time) / word_dur
-                    sub_offset = int(rel * word_len)
+                    if language in ("it", "it-lmo", "lmo"):
+                        anchors = _italian_anchors(word.text)
+                        if anchors:
+                            return char_offset + anchors[min(int(rel * len(anchors)), len(anchors)-1)]
+                    sub_offset = min(word_len - 1, int(rel * word_len))
                     return char_offset + sub_offset
                 return char_offset
 
@@ -751,12 +781,8 @@ class ChordTextAligner:
             prev_pos, prev_ev = result[-1]
             if ev.chord_label == prev_ev.chord_label and (pos - prev_pos) < 8:
                 continue
-            min_spacing = len(prev_ev.chord_label) + self.cfg.chord_min_spacing_chars
-            if pos - prev_pos < min_spacing:
-                result.append((prev_pos + min_spacing, ev))
-            else:
-                result.append((pos, ev))
-
+            # La geometria delle etichette dipende dalla notazione del lettore.
+            result.append((pos, ev))
         return result
 
 

@@ -183,19 +183,16 @@ class AlignedLine(BaseModel):
         """Genera la riga con gli accordi allineati sopra il testo (stile canzoniere)."""
         if not self.chords_above:
             return ""
-        clean_text = self.clean_line_text
-        max_required = max(
-            (max(0, pos) + len(chord) for chord, pos in zip(self.chords_above, self.chord_positions)),
-            default=0,
-        )
-        buf_len = max(len(clean_text) + 20, max_required + 2)
-        chord_line = list(" " * buf_len)
-        for chord, pos in zip(self.chords_above, self.chord_positions):
-            safe_pos = max(0, min(pos, len(chord_line) - len(chord)))
-            for i, ch in enumerate(chord):
-                if safe_pos + i < len(chord_line):
-                    chord_line[safe_pos + i] = ch
-        return "".join(chord_line).rstrip()
+        rows: list[str] = []
+        for pos, chord in sorted(zip(self.chord_positions, self.chords_above), key=lambda x: x[0]):
+            pos = max(0, pos)
+            for i, row in enumerate(rows):
+                if len(row) < pos:
+                    rows[i] = row.ljust(pos) + chord
+                    break
+            else:
+                rows.append(" " * pos + chord)
+        return "\n".join(rows)
 
 
 class SongSection(BaseModel):
@@ -283,6 +280,15 @@ class InstrumentScoreMeta(BaseModel):
     pdf_path: Optional[str] = None
 
 
+class ChordCorrection(BaseModel):
+    start_time: float
+    end_time: float
+    label: str | None = None
+    position: int | None = None
+    line_text: str = ""
+    deleted: bool = False
+
+
 class SongProject(BaseModel):
     """Progetto unificato persistito su disco da GhePensAI Studio v3.0."""
 
@@ -295,4 +301,6 @@ class SongProject(BaseModel):
     transcript: Transcript
     song_sheet: SongSheet
     mixer_state: MixerState = Field(default_factory=MixerState)
+    snap_tolerance_ms: int | None = None
+    chord_corrections: list[ChordCorrection] = Field(default_factory=list)
     scores: list[InstrumentScoreMeta] = Field(default_factory=list)

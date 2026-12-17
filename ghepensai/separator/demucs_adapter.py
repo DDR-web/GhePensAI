@@ -406,6 +406,19 @@ class DemucsAdapter:
 
     def _load_model_on_device(self, device: torch.device):
         from demucs.pretrained import get_model  # type: ignore[import]
+        from ghepensai.download_progress import prepare_torch_checkpoint, progress_sink
+
+        if progress_sink.get() is not None:
+            from demucs.pretrained import REMOTE_ROOT, _parse_remote_files
+            import yaml
+
+            files = _parse_remote_files(REMOTE_ROOT / "files.txt")
+            bag = REMOTE_ROOT / f"{self.model_name}.yaml"
+            signatures = yaml.safe_load(bag.read_text())["models"] if bag.is_file() else [self.model_name]
+            for signature in signatures:
+                if url := files.get(signature):
+                    filename = url.rsplit("/", 1)[-1]
+                    prepare_torch_checkpoint(url, filename, Path(filename).stem.split("-")[-1])
 
         model = get_model(self.model_name)
         model.to(device)
@@ -505,7 +518,8 @@ class DemucsAdapter:
         if roformer_out.exists() and roformer_out.stat().st_size > 0:
             return roformer_out
         try:
-            from audio_separator.separator import Separator  # type: ignore[import]
+            from ghepensai.download_progress import separator_class
+            Separator = separator_class()
             logger.info("Avvio estrazione vocale ad alta precisione con RoFormer (%s)...", config.ROFORMER_MODEL)
             sep = Separator(
                 output_dir=str(stem_dir),

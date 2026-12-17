@@ -1,5 +1,7 @@
 import type {
   AsrEngine,
+  BassScore,
+  ScoreSummary,
   JobStatus,
   MixerAudioFormat,
   MixerPreset,
@@ -42,6 +44,24 @@ export const api = {
 
   applyUpdate(): Promise<UpdateApplyResult> {
     return apiJson<UpdateApplyResult>('/api/system/update-apply', { method: 'POST' });
+  },
+
+  modelPlan(operation: string, tier: string, dereverb: boolean, asr: string) {
+    const query = new URLSearchParams({ operation, tier, dereverb: String(dereverb), asr });
+    return apiJson<{models: ModelItem[]}>(`/api/models/plan?${query}`);
+  },
+
+  transcribeBass(body: FormData) {
+    return apiJson<{ job_id: string; score_id: string }>('/api/scores/transcribe', {method: 'POST', body});
+  },
+  listScores() {
+    return apiJson<{scores: ScoreSummary[]}>('/api/scores');
+  },
+  getScore(id: string) {
+    return apiJson<BassScore>(`/api/scores/${encodeURIComponent(id)}`);
+  },
+  deleteScore(id: string) {
+    return apiJson(`/api/scores/${encodeURIComponent(id)}`, {method: 'DELETE'});
   },
 
   listModels(): Promise<{ models: ModelItem[] }> {
@@ -215,10 +235,11 @@ export const api = {
 
   openProjectInMixer(
     projectId: string,
-    autoDereverb = false
+    autoDereverb = false,
+    tier?: string
   ): Promise<{ job_id: string; session_id: string }> {
     return apiJson(
-      `/api/mixer/from-project/${encodeURIComponent(projectId)}?auto_dereverb=${autoDereverb}`,
+      `/api/mixer/from-project/${encodeURIComponent(projectId)}?auto_dereverb=${autoDereverb}${tier ? `&tier=${tier}` : ""}`,
       { method: 'POST' }
     );
   },
@@ -233,12 +254,13 @@ export const api = {
 
   triggerMixerDereverb(
     sessionId: string,
-    stems?: string[]
+    stems?: string[],
+    tier?: string
   ): Promise<{ job_id: string; session_id: string }> {
     return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/dereverb`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stems: stems || null }),
+      body: JSON.stringify({ stems: stems || null, tier }),
     });
   },
 

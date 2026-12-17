@@ -24,7 +24,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 from fastapi import (
     FastAPI,
@@ -61,6 +61,7 @@ from ghepensai.mixer.engine import (
 from ghepensai.model_manager import ModelManager
 from ghepensai.models import MixerState, SongProject
 from ghepensai.server.jobs import PipelineJobManager
+from ghepensai.server.scores import register_scores
 from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
@@ -356,6 +357,8 @@ def create_app(
         redoc_url=None,
     )
 
+    register_scores(app, _job_manager)
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -484,6 +487,15 @@ def create_app(
             _lifecycle.unregister_ws(client_id)
 
     # ── 2. Local Model Manager ────────────────────────────────────────────
+
+    @app.get("/api/models/plan")
+    def model_plan(
+        operation: Literal["mix", "bass", "session", "rhythm", "mixer", "songbook", "dereverb"],
+        tier: Literal["auto", "studio", "portable"] = "auto",
+        dereverb: bool = False,
+        asr: Literal["whisper", "qwen3"] = "whisper",
+    ) -> dict:
+        return _model_manager.plan(operation, tier, dereverb, asr)
 
     @app.get("/api/models")
     def list_models() -> dict:
@@ -636,6 +648,8 @@ def create_app(
         if project is None:
             raise HTTPException(status_code=404, detail="Progetto non trovato")
         try:
+            from ghepensai.aggregator.corrections import remember
+            remember(project, req.chord_id, req.new_label, req.new_char_position, req.delete)
             apply_chord_edit(
                 project.song_sheet,
                 req.chord_id,
@@ -651,7 +665,9 @@ def create_app(
 
     def _rebuild_sheet_with_transcript(project: SongProject, new_transcript) -> SongProject:
         project.transcript = new_transcript
-        aligned_lines = ChordTextAligner(AlignerConfig()).align(
+        aligned_lines = ChordTextAligner(AlignerConfig(
+            snap_tolerance_ms=project.snap_tolerance_ms
+        )).align(
             project.chord_timeline,
             new_transcript,
             beat_times=list(project.chord_timeline.beat_times),
@@ -665,6 +681,11 @@ def create_app(
             source_audio=project.separated_tracks.source_path,
             language=new_transcript.language or project.song_sheet.language,
         )
+        from ghepensai.aggregator.corrections import restore
+        try:
+            restore(project)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         _store.save(project)
         return project
 

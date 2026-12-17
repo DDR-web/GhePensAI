@@ -4,7 +4,7 @@
 
 # GhePensAI Studio
 
-**Suite AI 100% locale e open-source per musicisti e band: ripulisci e mixa tracce da sala prove senza DAW e genera canzonieri interattivi con accordi sincronizzati sulla sillaba esatta.**
+**Suite AI 100% locale e open-source per musicisti e band: ripulisci e mixa tracce da sala prove, genera canzonieri con accordi sincronizzati al testo e trascrivi il basso su pentagramma e tablatura.**
 
 Un'applicazione studio costruita con **Python**, **FastAPI** e **React + TypeScript** per **Linux**, **Windows** e **macOS** — zero cloud, zero API key, piena accelerazione **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS** e **CPU**.
 
@@ -37,13 +37,51 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 
 | Ordine UI | Modulo | Stato | Versione |
 | :---: | :--- | :---: | :---: |
-| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.3-beta` |
-| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.3-beta` |
-| **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Chitarra, Basso, Piano, Batteria, Voce con player AlphaTab & `.gp5`/MusicXML*) | Pianificata | `v1.0.0` |
+| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.5-beta` |
+| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.5-beta` |
+| **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Basso a 4 corde, player sincronizzato, TAB, MIDI e MusicXML*) | **Basso attivo (Beta)** | `v0.6.5-beta` → `v1.0.0` |
 
 ---
 
-## Funzionalità Attive (`v0.6.3-beta`)
+[Precisione del Canzoniere e del basso — confronto prima e dopo](docs/precisione-fasi-2-3.md)
+
+## Step 3 — Basso (`v0.6.5-beta`)
+
+In **3. Spartiti & Tab** è attivo il basso. Gli altri strumenti restano visibili e disabilitati.
+
+- **Brano intero** separa il basso con BS-RoFormer SW (STUDIO) o HTDemucs 6s (PORTABLE). Auto suggerisce il profilo. Puoi scegliere STUDIO anche su un portatile. Su CPU la separazione può richiedere diversi minuti.
+- **Basso isolato** usa la registrazione direttamente. Disattiva Beat This! per lavorare senza scaricare pesi.
+- **Dal Mixer** riutilizza lo stem originale della sessione, prima del De-Reverb e degli effetti. Puoi anche scegliere **Trascrivi basso** direttamente nel Mixer.
+
+Premi **Trascrivi basso** per avviare il job. Puoi annullarlo tra le fasi e le finestre di analisi. Un download o una separazione già in corso devono terminare prima dell'arresto. Seleziona una nota per ascoltarla nella traccia, modifica la velocità o scarica il MIDI. Le trascrizioni e una copia WAV del basso rimangono in `cache/projects/_scores/` finché non le elimini dalla cronologia. L'eliminazione non modifica gli stem del Mixer.
+
+La trascrizione monofonica usa pYIN + DSP sulla CPU in entrambi i profili. Conserva i tempi dell'esecuzione e può contenere errori, soprattutto con distorsione o note sovrapposte. Il grafico mostra gli eventi rilevati.
+
+**Tablatura interattiva** — Scegli Standard (E A D G), Drop D (D A D G) o Mi♭ (Eb Ab Db Gb). Seleziona un tasto per riascoltare la nota e usa le frecce per cambiare battuta. **Scarica TAB (.txt)** include accordatura, battute e valori ritmici quando disponibili.
+
+**Ritmo** — Beat This! viene caricato su richiesta e condiviso con il Canzoniere. Il primo download richiede circa 78 MB. La griglia segue i battiti locali e stima una metrica prevalente di 3/4 o 4/4. Un basso isolato o sincopato può rendere ambiguo il primo movimento. Se il modello è disattivato o indisponibile, librosa prova a stimare i battiti in 4/4. In assenza di una griglia utilizzabile la TAB mostra la sequenza delle note.
+
+La posizione e la larghezza delle celle seguono il ritmo quantizzato. Un quarto vale un battito, un ottavo mezzo battito e un sedicesimo un quarto di battito. Il punto aggiunge metà del valore. T indica una terzina, P una pausa e ~ la continuazione di una nota. L’audio e il MIDI mantengono il tempo dell’esecuzione.
+
+**Risultati precedenti** — Apri la trascrizione e premi **Ricalcola note e battute**. Viene creata una nuova copia dal WAV locale, senza separare di nuovo il brano. Il filtro riduce i brevi cambi di altezza privi di un nuovo attacco e le instabilità all’inizio della nota. Può perdere abbellimenti legati. Confronta il risultato con l’audio.
+
+**Guida** — Nelle tre fasi e nei menu passa il mouse sulle icone ⓘ, raggiungile con Tab o toccale per leggere una spiegazione pratica e il dettaglio tecnico. Esc chiude la guida.
+
+La diteggiatura suggerita considera un basso a quattro corde con 20 tasti e cerca di contenere i salti della mano. Lo zero indica una corda a vuoto, il punto interrogativo una nota fuori estensione. Cambiare accordatura lascia invariati audio e MIDI.
+
+**Pentagramma e MuseScore** — Sopra la TAB trovi la stessa battuta in chiave di basso. Premi una nota o il tasto corrispondente per ascoltarla. **MusicXML · MuseScore** genera un file locale con un pentagramma, le durate quantizzate, le pause, le legature e le indicazioni di corda e tasto per le posizioni disponibili. La parte è scritta un’ottava sopra il suono reale del basso elettrico. MuseScore può scegliere una propria diteggiatura. Il file usa il BPM mediano, il player segue l’audio originale. Il pulsante compare quando è disponibile una griglia ritmica.
+
+### Da terminale
+
+Da uno **stem isolato di basso** o da una traccia DI puoi estrarre note monofoniche con pitch MIDI, inizio e fine in secondi, intensità relativa e confidenza. Il comando usa pYIN su CPU e non scarica modelli.
+
+```bash
+python -m ghepensai.notation "bass.wav" > bass.json
+```
+
+[Guida e benchmark AMT](docs/amt-basso-0.6.4.md) per MIDI diagnostico, CREPE e Basic Pitch opzionali. Il MIDI diagnostico è integrato dalla v0.6.5-beta.
+
+## Funzionalità Attive (`v0.6.5-beta`)
 
 | Categoria | Capacità |
 | --- | --- |
@@ -116,7 +154,7 @@ ghepensai check            # Verifica dipendenze, GPU, Tier e cache modelli
 ghepensai process song.mp3 # Genera il canzoniere direttamente da terminale
 ```
 
-> Al primo utilizzo di un modello AI, GhePensAI scarica automaticamente i pesi nella cartella locale `cache/models/` (gestibili anche dal pannello **Modelli AI** nell'interfaccia). Una volta scaricati, l'intera suite gira **100% offline**.
+> I pesi si scaricano alla prima operazione che li richiede o dal pannello **Modelli AI**. Il De-Reverb nel Mixer è facoltativo e inizialmente disattivato. Prima di lavorare senza rete verifica la disponibilità dei modelli per il profilo scelto. Oltre a `cache/models/` e `cache/whisper/` possono essere utilizzate le cache condivise di Torch Hub e Hugging Face.
 
 ---
 
@@ -137,7 +175,7 @@ GhePensAI/
 │   ├── server/              # Backend FastAPI locale, WebSocket auto-shutdown, coda job, HTTP 206 streaming
 │   └── cli.py               # CLI Typer (studio, process, check, models, setlist)
 ├── frontend/                # Interfaccia React 19 + TypeScript + Tailwind v4 (dist pre-compilato)
-├── tests/                   # Suite di test pytest (350 test)
+├── tests/                   # Suite di test pytest (500 test con gli extra AMT)
 ├── run_studio.sh            # Launcher Linux / macOS
 └── run_studio.ps1           # Launcher Windows
 ```

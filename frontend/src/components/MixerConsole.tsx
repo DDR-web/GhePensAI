@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -26,6 +27,8 @@ import {
   Waves,
   Wind,
 } from 'lucide-react';
+import { DownloadProgress } from './JobProgress';
+import { ModelNotice } from './ModelNotice';
 import { api } from '../lib/api';
 import { useMultiTrackMixer } from '../lib/useMultiTrackMixer';
 import { usePlayerShortcuts } from '../lib/usePlayerShortcuts';
@@ -207,6 +210,7 @@ interface MixerConsoleProps {
   songbookProjects: ProjectSummary[];
   externalSessionId?: string | null;
   externalJobId?: string | null;
+  onSendBass: (id: string) => void;
   onJobStartedInSongbook: (jobId: string, projectId: string) => void;
 }
 
@@ -215,6 +219,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   songbookProjects,
   externalSessionId,
   externalJobId,
+  onSendBass,
   onJobStartedInSongbook,
 }) => {
   const [sessions, setSessions] = useState<MixerSessionSummary[]>([]);
@@ -229,7 +234,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
   const [tierOverride, setTierOverride] = useState<'auto' | PerformanceTier>('auto');
-  const [autoDereverb, setAutoDereverb] = useState(true);
+  const [autoDereverb, setAutoDereverb] = useState(false);
   const [initialPreset, setInitialPreset] = useState('rehearsal_fix');
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
   const [showLogs, setShowLogs] = useState(false);
@@ -389,6 +394,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         const st = await api.getJobStatus(activeJob.job_id);
         setActiveJob(st);
         if (st.status === 'completed') {
+          window.dispatchEvent(new Event('models-changed'));
           window.clearInterval(timer);
           await refreshSessions();
           if (st.session_id) {
@@ -555,7 +561,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     if (!activeSession) return;
     player.pause();
     try {
-      const res = await api.triggerMixerDereverb(activeSession.session_id);
+      const res = await api.triggerMixerDereverb(activeSession.session_id, undefined, tierOverride);
       setActiveJob({
         job_id: res.job_id,
         kind: 'mixer_dereverb',
@@ -653,7 +659,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     if (!projectId) return;
     player.pause();
     try {
-      const res = await api.openProjectInMixer(projectId, autoDereverb);
+      const res = await api.openProjectInMixer(projectId, autoDereverb, tierOverride);
       setActiveJob({
         job_id: res.job_id,
         kind: 'mixer_separate',
@@ -785,7 +791,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block font-semibold text-zinc-400">Preset Iniziale</label>
+                <label className="mb-1 block font-semibold text-zinc-400">Preset Iniziale <Info topic="preset" /></label>
                 <select
                   value={initialPreset}
                   onChange={(e) => setInitialPreset(e.target.value)}
@@ -800,7 +806,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-zinc-400">Motore AI</label>
+                <label className="mb-1 block font-semibold text-zinc-400">Motore AI <Info topic="tier" /></label>
                 <select
                   value={tierOverride}
                   onChange={(e) => setTierOverride(e.target.value as 'auto' | PerformanceTier)}
@@ -809,22 +815,23 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   <option value="auto">
                     Auto ({sysInfo?.tier === 'studio' ? 'BS-RoFormer 6s' : 'HTDemucs 6s'})
                   </option>
-                  <option value="studio">BS-RoFormer SW (GPU)</option>
-                  <option value="portable">HTDemucs 6-Stem (Veloce)</option>
+                  <option value="studio">STUDIO · BS-RoFormer SW</option>
+                  <option value="portable">PORTABLE · HTDemucs 6s</option>
                 </select>
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#181818] px-2.5 py-2 text-[11px] text-zinc-300 hover:border-zinc-700">
+            <div className="flex items-center"><label className="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#181818] px-2.5 py-2 text-[11px] text-zinc-300 hover:border-zinc-700">
               <input
                 type="checkbox"
                 checked={autoDereverb}
                 onChange={(e) => setAutoDereverb(e.target.checked)}
                 className="accent-[#FFD300]"
               />
-              <span>Asciuga rimbombo sala prove (AI De-Reverb)</span>
-            </label>
+              <span>Asciuga rimbombo ({(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' ? 'AI De-Reverb' : 'DSP'})</span>
+            </label> <Info topic="dry" /></div>
 
+            <ModelNotice operation="mixer" tier={tierOverride} dereverb={autoDereverb} />
             {isJobRunning ? (
               <button
                 disabled={Boolean(activeJob?.cancel_requested)}
@@ -904,7 +911,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   }`}
                 >
                   {activeJob.message}
-                </span>
+                </span> <Info topic="progress" />
                 <div className="flex shrink-0 items-center gap-2">
                   {isJobRunning && !activeJob.cancel_requested && (
                     <button
@@ -934,6 +941,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   style={{ width: `${Math.round(activeJob.progress * 100)}%` }}
                 />
               </div>
+              {activeJob.download && <DownloadProgress transfer={activeJob.download} />}
               <button
                 onClick={() => setShowLogs((v) => !v)}
                 className="text-[11px] text-zinc-400 underline hover:text-white"
@@ -1004,7 +1012,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#FFD300]/40 bg-[#FFD300]/10 px-3 py-1 text-xs font-bold text-[#FFD300]">
-                  <Sliders className="h-3.5 w-3.5" /> STEP 1 — SALA PROVE MINI-MIXER (ZERO-DAW)
+                  <Sliders className="h-3.5 w-3.5" /> STEP 1 — SALA PROVE MINI-MIXER (ZERO-DAW) <Info topic="mixer" />
                 </div>
                 <h2 className="text-2xl font-black tracking-tight text-white">
                   {activeSession
@@ -1036,6 +1044,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               {/* Primary Handoff CTA: Step 1 Mixer -> Step 2 Canzoniere AI */}
               {activeSession && (
                 <div className="flex flex-wrap items-center gap-2">
+                  <Info topic="handoff" />
+                  {activeSession.stems.bass && (
+                    <button disabled={isJobRunning}
+                      onClick={() => { player.pause(); onSendBass(activeSession.session_id); }}
+                      className="flex items-center gap-2 rounded-xl border border-[#FFD300]/50 px-4 py-2.5 text-xs font-bold text-[#FFD300] hover:bg-[#FFD300]/10 disabled:opacity-50">
+                      <Guitar size={16}/> Trascrivi basso <ArrowRight size={15}/>
+                    </button>
+                  )}
                   <button
                     onClick={handleSendToSongbook}
                     disabled={sendingToSongbook || isJobRunning}
@@ -1307,13 +1323,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  Clicca uno strumento qui sopra per regolarlo (motore Spotify Pedalboard).
+                  Clicca uno strumento qui sopra per regolarlo (motore Spotify Pedalboard). <Info topic="channel" />
                 </p>
 
                 <div className="mt-3 space-y-2.5 text-xs">
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-semibold text-zinc-300">Corpo / Calore</span>
+                      <span className="font-semibold text-zinc-300">Corpo / Calore <Info topic="warmth" /></span>
                       <span className="font-mono font-bold text-[#FFD300]">
                         {Math.round(selectedChannelState.warmth)}%
                       </span>
@@ -1334,7 +1350,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-semibold text-zinc-300">Spinta / Presenza</span>
+                      <span className="font-semibold text-zinc-300">Spinta / Presenza <Info topic="punch" /></span>
                       <span className="font-mono font-bold text-[#FFD300]">
                         {Math.round(selectedChannelState.punch)}%
                       </span>
@@ -1355,7 +1371,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
-                      <span className="font-semibold text-zinc-300">Spazio / Ambiente</span>
+                      <span className="font-semibold text-zinc-300">Spazio / Ambiente <Info topic="space" /></span>
                       <span className="font-mono font-bold text-[#FFD300]">
                         {Math.round(selectedChannelState.space)}%
                       </span>
@@ -1421,7 +1437,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   {/* Noise Gate Reale per canale (anti-ronzio / anti-distorsione Basso) */}
                   <div className="border-t border-zinc-800/80 pt-2.5">
                     <div className="mb-1 flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-zinc-300">Noise Gate</span>
+                      <span className="font-semibold text-zinc-300">Noise Gate <Info topic="gate" /></span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-bold text-sky-400">
                           {(selectedChannelState.gate_threshold_db ?? -70) <= -69
@@ -1470,7 +1486,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#141414] p-4">
                 <div>
                   <p className="flex items-center gap-1.5 text-xs font-bold text-[#FFD300]">
-                    <Wind className="h-3.5 w-3.5" /> Asciuga Rimbombo Sala Prove
+                    <Wind className="h-3.5 w-3.5" /> Asciuga Rimbombo Sala Prove <Info topic="dry" />
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-400">
                     Pulisce l&apos;eco delle stanze e il fruscio da telefono con{' '}
@@ -1542,15 +1558,16 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </div>
 
                 <div className="mt-3 space-y-2">
+                  {(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' && (
+                    <ModelNotice operation="dereverb" tier={tierOverride} />
+                  )}
                   <button
                     disabled={!activeSession || isJobRunning}
                     onClick={handleTriggerDereverb}
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#FFD300]/50 bg-[#FFD300]/10 px-3 py-2 text-xs font-bold text-[#FFD300] transition hover:bg-[#FFD300]/20 disabled:opacity-40"
                   >
                     <Wand2 className="h-3.5 w-3.5" />
-                    {hasAnyDereverb
-                      ? 'Ri-esegui AI De-Reverb su tutte le tracce'
-                      : 'Asciuga Rimbombo AI (De-Reverb)'}
+                    {hasAnyDereverb ? 'Ripeti' : 'Applica'} De-Reverb · {(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' ? 'AI' : 'DSP'}
                   </button>
 
                   <button
@@ -1591,7 +1608,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 <div>
                   <div className="flex items-center justify-between">
                     <p className="flex items-center gap-1.5 text-xs font-bold text-[#FFD300]">
-                      <Download className="h-3.5 w-3.5" /> Export Mix &amp; Minus-One
+                      <Download className="h-3.5 w-3.5" /> Export Mix &amp; Minus-One <Info topic="mixExport" />
                     </p>
                     <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                       {mixerState.target_lufs} LUFS
@@ -1682,6 +1699,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         {activeSession && (
           <div className="border-t border-zinc-800 bg-[#181818] px-5 py-3">
             <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4">
+              <Info topic="player" />
               <button
                 disabled={!player.isReady}
                 onClick={player.togglePlay}
@@ -1730,6 +1748,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 {bypassCompare ? 'A/B: Originale' : 'A/B: Mix AI'}
               </button>
 
+              <Info topic="listen" />
               {/* Master volume & Mute (M · ↑/↓ ±5%) */}
               <div
                 className="flex items-center gap-1.5"

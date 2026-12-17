@@ -416,6 +416,22 @@ class Qwen3ASRAdapter:
         ]
         return any(d.exists() and any(d.iterdir()) for d in candidates)
 
+    @staticmethod
+    def _local_model(repo_id: str) -> str:
+        if Path(repo_id).is_dir():
+            return repo_id
+        # Preferisci la copia acquisita dal gestore prima della cache HF globale.
+        from ghepensai.download_progress import progress_sink, snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        for cache in (str(config.MODELS_DIR / "hf"), None):
+            try:
+                return snapshot_download(repo_id, cache_dir=cache, local_files_only=True)
+            except LocalEntryNotFoundError:
+                continue
+        if progress_sink.get() is not None:
+            return snapshot_download(repo_id, cache_dir=str(config.MODELS_DIR / "hf"))
+        return repo_id
+
     def _load_aligner(self):
         if self._aligner_model is None:
             _ensure_qwen_asr_compat()
@@ -429,7 +445,7 @@ class Qwen3ASRAdapter:
                 dtype,
             )
             self._aligner_model = Qwen3ForcedAligner.from_pretrained(
-                self.aligner_model_name,
+                self._local_model(self.aligner_model_name),
                 dtype=dtype,
                 device_map=self.device,
             )
@@ -534,8 +550,8 @@ class Qwen3ASRAdapter:
                 dtype,
             )
             self._asr_model = Qwen3ASRModel.from_pretrained(
-                self.asr_model_name,
-                forced_aligner=self.aligner_model_name,
+                self._local_model(self.asr_model_name),
+                forced_aligner=self._local_model(self.aligner_model_name),
                 forced_aligner_kwargs={"dtype": dtype, "device_map": self.device},
                 dtype=dtype,
                 device_map=self.device,

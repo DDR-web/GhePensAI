@@ -1,3 +1,4 @@
+import { Info } from './Info';
 import React, { useState } from 'react';
 import { Globe, Loader2, Sparkles, X } from 'lucide-react';
 
@@ -60,10 +61,10 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
         <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
           <div>
             <h2 className="text-lg font-bold text-[#FFD300]">
-              Editor Testo & Ri-Allineamento Istantaneo (&lt;1s)
+              Correggi il testo <Info topic="lyrics" />
             </h2>
             <p className="text-xs text-zinc-400">
-              Correggi una parola o incolla il testo (anche .LRC): gli accordi si riposizionano subito senza rielaborare l&apos;audio.
+              Puoi incollare anche un testo LRC con i tempi. Il programma ricostruirà il foglio usando gli accordi rilevati. Le nuove correzioni agli accordi vengono conservate. Se il riferimento è ambiguo il foglio resta invariato.
             </p>
           </div>
           <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800">
@@ -122,7 +123,7 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
             ) : (
               <Sparkles className="h-4 w-4" />
             )}
-            Ri-Allinea Accordi Subito (&lt;1s)
+            Riallinea gli accordi
           </button>
         </div>
       </div>

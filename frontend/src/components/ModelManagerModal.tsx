@@ -1,44 +1,58 @@
+import { Info } from './Info';
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Cpu, Download, HardDrive, Loader2, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { ModelItem } from '../types';
+import { DownloadProgress } from './JobProgress';
+import type { ModelItem, JobStatus } from '../types';
 
 interface ModelManagerModalProps {
+  open: boolean;
   onClose: () => void;
 }
 
-export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose }) => {
+export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, open }) => {
   const [models, setModels] = useState<ModelItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [transfer, setTransfer] = useState<JobStatus['download']>();
   const [statusMsg, setStatusMsg] = useState<string>('');
 
   const refresh = async () => {
     try {
       const res = await api.listModels();
       setModels(res.models);
+      window.dispatchEvent(new Event("models-changed"));
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "Errore verifica cache");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    refresh();
-  }, []);
+    if (open) refresh();
+  }, [open]);
 
   const handleDownload = async (modelId: string) => {
     try {
       setDownloadingId(modelId);
+      setTransfer(null);
       setStatusMsg('Avvio download in background...');
       const { job_id } = await api.downloadModel(modelId);
 
       const poll = async () => {
-        const st = await api.getJobStatus(job_id);
+        const st = await api.getJobStatus(job_id).catch(err => {
+          setDownloadingId(null);
+          setStatusMsg(err.message);
+          return null;
+        });
+        if (!st) return;
         setStatusMsg(st.message);
+        setTransfer(st.download);
         if (st.status === 'completed') {
           setDownloadingId(null);
           await refresh();
-        } else if (st.status === 'failed') {
+        } else if (st.status === 'failed' || st.status === 'cancelled') {
           setDownloadingId(null);
           setStatusMsg(`Errore: ${st.error || st.message}`);
         } else {
@@ -53,18 +67,23 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose })
   };
 
   const handleDelete = async (modelId: string) => {
+    if (!window.confirm('Rimuovere il modello dalla cache? Può essere condiviso tra più funzioni o applicazioni.')) return;
     await api.deleteModel(modelId);
     await refresh();
   };
 
   const totalDiskMb = models.reduce((acc, m) => acc + (m.disk_mb || 0), 0);
 
+  if (!open) return null;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="model-manager-heading"
         className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-zinc-700 bg-[#1A1A1A] text-zinc-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -72,9 +91,9 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose })
           <div className="flex items-center gap-2.5">
             <HardDrive className="h-5 w-5 text-[#FFD300]" />
             <div>
-              <h2 className="text-lg font-bold">Gestore Modelli AI Locali</h2>
+              <h2 id="model-manager-heading" className="text-lg font-bold">Gestore Modelli AI Locali <Info topic="models" /></h2>
               <p className="text-xs text-zinc-400">
-                Spazio occupato in cache: <strong className="text-zinc-200">{totalDiskMb.toFixed(0)} MB</strong> · I modelli si scaricano una sola volta e poi lavorano 100% offline.
+                Spazio occupato in cache: <strong className="text-zinc-200">{totalDiskMb.toFixed(0)} MB</strong> · I modelli già presenti sul computer funzionano anche senza Internet.
               </p>
             </div>
           </div>
@@ -86,6 +105,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose })
         {statusMsg && (
           <div className="border-b border-zinc-800 bg-[#141414] px-6 py-2 text-xs text-[#FFD300]">
             {statusMsg}
+            {downloadingId && <div className="mt-2"><DownloadProgress transfer={transfer} /></div>}
           </div>
         )}
 
@@ -96,6 +116,7 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose })
             </div>
           ) : (
             <div className="space-y-3">
+              <p className="px-1 text-xs text-zinc-400">Per trascrivere un basso isolato senza scaricare modelli, disattiva Beat This! nello Step 3. pYIN rileva le note e librosa stima il ritmo.</p>
               {models.map((m) => {
                 const isBusy = downloadingId === m.id;
                 return (
@@ -106,14 +127,18 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose })
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-white">{m.display_name}</span>
+                        <Info topic={m.id === 'beat_this' ? 'beat'
+                          : m.id === 'dereverb_roformer' ? 'dry'
+                          : m.id === 'qwen3_forced_aligner' ? 'alignment'
+                          : m.id.includes('6stem') || m.id === 'htdemucs_6s' ? 'mixer'
+                          : m.id.includes('2stem') ? 'stems'
+                          : m.id.startsWith('btc') ? 'chords' : 'asr'} />
                         <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-300">
                           {m.tier === 'both' ? 'Studio + Portatile' : m.tier}
                         </span>
-                        {m.phase_tag !== 'phase1' && (
-                          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
-                            On-Demand Fase 2-3
-                          </span>
-                        )}
+                        <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
+                            {m.id === 'beat_this' ? 'Canzoniere · Spartiti' : m.id === 'dereverb_roformer' ? 'Mixer' : m.phase_tag === 'phase1' ? 'Canzoniere' : 'Mixer · Spartiti'}
+                        </span>
                       </div>
                       <p className="mt-0.5 text-xs text-zinc-400">{m.role}</p>
                       <p className="mt-0.5 font-mono text-[10px] text-zinc-500">

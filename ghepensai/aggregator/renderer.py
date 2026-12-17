@@ -279,7 +279,7 @@ class MarkdownRenderer:
             else:
                 chord_line = aligned_line.render_chord_line()
                 if chord_line or self.cfg.empty_chord_rows:
-                    result.append(chord_line)
+                    result.extend(chord_line.splitlines() or [""])
 
         # ── Riga testo ────────────────────────────────────────────────────
         result.append(aligned_line.clean_line_text)
