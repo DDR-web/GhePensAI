@@ -207,6 +207,7 @@ class PipelineJobManager:
     def submit_score(
         self, score_id: str, path: Path, title: str, source: str, tier: str, stage: Path,
         rhythm_path: Path | None = None, neural_beats: bool = True,
+        mix_path: Path | None = None,
     ) -> str:
         import shutil
         from ghepensai.server.scores import run_bass
@@ -235,7 +236,7 @@ class PipelineJobManager:
                             self._check_cancelled(score_id)
                 run_bass(
                     path, title, source, tier, stage, score_id,
-                    lambda: self._check_cancelled(score_id), report, rhythm_path, neural_beats,
+                    lambda: self._check_cancelled(score_id), report, rhythm_path, neural_beats, mix_path,
                 )
                 # Non accettare un annullamento tra la pubblicazione e lo stato finale.
                 with self._lock:

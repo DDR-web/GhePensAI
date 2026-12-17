@@ -75,6 +75,8 @@ def test_bass_workflow(studio, wav, monkeypatch):
     assert result["tabs"]["eb"]["positions"] == [[3, 1]]
     assert "Drop D" in client.get(url + "/tab?tuning=drop_d").text
     assert client.get(url + "/tab?tuning=unknown").status_code == 422
+    assert not result["has_mix"]
+    assert client.get(url + "/mix").status_code == 404
     assert result["title"] == "Test"
     assert result["note_count"] == 1
     assert client.get("/api/scores").json()["scores"][0]["score_id"] == job
@@ -89,18 +91,24 @@ def test_bass_workflow(studio, wav, monkeypatch):
     assert client.get(url + "/audio").status_code == 404
 
 
-def test_session_original_stem(studio, wav, tmp_path):
+@pytest.mark.parametrize("with_mix", [False, True])
+def test_session_original_stem(studio, wav, tmp_path, with_mix):
     client, jobs = studio
     path = tmp_path / "bass.wav"
     path.write_bytes(wav)
+    original = tmp_path / "song.wav"
+    drums = tmp_path / "drums.wav"
+    drums.write_bytes(wav)
+    if with_mix:
+        original.write_bytes(wav)
     jobs.mixer_store.save(
         MixerSession(
             session_id="test",
             title="Prova",
-            source_audio="unused",
+            source_audio=str(original),
             created_at="2026-12-16",
             duration_seconds=3,
-            stems={"bass": str(path)},
+            stems={"bass": str(path), "drums": str(drums)},
             dereverbed_stems={"bass": "nonexistent.wav"},
         )
     )
@@ -109,7 +117,15 @@ def test_session_original_stem(studio, wav, tmp_path):
         "/api/scores/transcribe", data={"source": "mixer", "session_id": "test"}
     ).json()["job_id"]
     wait(client, job)
-    assert client.get("/api/scores/" + job).json()["title"] == "Prova"
+    url = "/api/scores/" + job
+    result = client.get(url).json()
+    assert result["title"] == "Prova"
+    assert result["has_mix"] is with_mix
+    if with_mix:
+        original.unlink()
+        assert client.get(url + "/mix").content == wav
+    else:
+        assert client.get(url + "/mix").status_code == 404
     client.delete("/api/scores/" + job)
     assert path.read_bytes() == wav
 
@@ -132,7 +148,29 @@ def test_separate(studio, wav, monkeypatch, tier):
     wait(client, job)
     assert calls == [tier]
     assert downloads == ["bs_roformer_6stem" if tier == "studio" else "htdemucs_6s"]
-    assert client.get("/api/scores/" + job).json()["tier_used"] == tier
+    url = "/api/scores/" + job
+    assert client.get(url).json()["tier_used"] == tier
+    assert client.get(url).json()["has_mix"]
+    response = client.get(url + "/mix", headers={"Range": "bytes=0-31"})
+    assert response.status_code == 206 and response.content.startswith(b"RIFF")
+    from pathlib import Path
+    from ghepensai.chord_detector.bpm import BPMAnalyzer
+
+    sources = []
+    analyze = BPMAnalyzer.analyze_file
+
+    def track_source(self, path):
+        sources.append(Path(path).name)
+        return analyze(self, path)
+
+    monkeypatch.setattr(BPMAnalyzer, "analyze_file", track_source)
+    copy = client.post("/api/scores/transcribe", data={
+        "source": "saved", "session_id": job
+    }).json()["job_id"]
+    wait(client, copy)
+    assert sources == ["mix.wav"]
+    client.delete(url)
+    assert client.get("/api/scores/" + copy + "/mix").content[:32] == response.content
 
 
 @pytest.mark.parametrize(
@@ -277,3 +315,27 @@ def test_unusable_neural_beats_retry_locally(studio, wav, monkeypatch):
     wait(client, job)
     assert len(calls) == 2 and calls[0] == calls[1]
     assert client.get("/api/scores/" + job).json()["rhythm"]["engine"] == "librosa"
+
+
+def test_gp5_download(studio):
+    import json
+    import guitarpro
+
+    client, jobs = studio
+    key = "a" * 32
+    directory = jobs.store.projects_dir / "_scores" / key
+    directory.mkdir(parents=True)
+    url = f"/api/scores/{key}/gp5"
+    assert client.get(url).status_code == 404
+    path = directory / "score.json"
+    path.write_text("{}")
+    assert client.get(url).status_code == 409
+    assert client.get(url + "?tuning=invalid").status_code == 422
+    bar = dict(events=[dict(note=None, length=48, tied=False)])
+    path.write_text(json.dumps(dict(title="Test", notes=[], rhythm=dict(
+        meter=4, ppq=12, bpm=100, bars=[bar]
+    ))))
+    response = client.get(url + "?tuning=drop_d")
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].endswith('-drop_d.gp5"')
+    assert guitarpro.parse(BytesIO(response.content)).tracks[0].strings[-1].value == 26

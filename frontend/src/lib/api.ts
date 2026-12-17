@@ -275,7 +275,7 @@ export const api = {
   ): Promise<{
     preview_url: string;
     duration_seconds: number;
-    integrated_lufs: number;
+    integrated_lufs: number | null;
     peak_dbfs: number;
   }> {
     return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/render-preview`, {

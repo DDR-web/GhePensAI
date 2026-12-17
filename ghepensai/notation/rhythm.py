@@ -68,6 +68,37 @@ def duration_label(ticks):
     return str(Fraction(ticks, 48))
 
 
+def _repeated_releases(notes, onsets, ends, width):
+    """Stima le durate tipiche di battute con uguali attacchi e intervalli."""
+    by_bar = {}
+    for i, t in enumerate(onsets):
+        by_bar.setdefault(t // width, []).append(i)
+    patterns = {}
+    for indices in by_bar.values():
+        if len(indices) < 3:
+            continue
+        base = notes[indices[0]].pitch
+        pattern = tuple((onsets[i] % width, notes[i].pitch - base) for i in indices)
+        patterns.setdefault(pattern, []).append(indices)
+
+    typical = {}
+    for copies in patterns.values():
+        if len(copies) < 3:
+            continue
+        # Ignora l'ultima nota: può legarsi a una battuta successiva diversa.
+        for group in zip(*(indices[:-1] for indices in copies)):
+            first = group[0]
+            if onsets[first + 1] - onsets[first] <= PPQ:
+                continue
+            lengths = np.array([ends[i] * PPQ - onsets[i] for i in group])
+            median = np.median(lengths)
+            if np.median(np.abs(lengths - median)) <= PPQ / 8 + 1e-9:
+                for i, length in zip(group, lengths):
+                    if abs(length - median) < PPQ / 4:
+                        typical[i] = float(median)
+    return typical
+
+
 def quantize(performance: RawPerformance, beats, downbeats, engine):
     result = _grid(beats, downbeats, performance.duration)
     if result is None:
@@ -118,14 +149,40 @@ def quantize(performance: RawPerformance, beats, downbeats, engine):
                                              label=duration_label(length), tied=tied))
             start += length
 
+    # Se gli attacchi seguono prevalentemente gli ottavi, non trasformare
+    # ogni stacco fra due pizzicati in una pausa di sedicesimo. Conserva le
+    # suddivisioni più fitte nei movimenti che le contengono davvero.
+    typical = _repeated_releases(notes, onsets, ends, width)
+    fine = {t // PPQ for t in onsets if t % 6}
     for i, start in enumerate(onsets):
         following = onsets[i + 1] if i + 1 < len(notes) else total
         stop = min(following, max(start + steps[i], snap(ends[i], steps[i])))
+        phrase = range(max(0, i - 8), min(i + 9, len(onsets)))
+        regular = sum(onsets[j] % 6 == 0 and ends[j] - starts[j] >= 0.28 for j in phrase)
+        eighths = len(phrase) >= 8 and regular >= 0.75 * len(phrase)
+        if (eighths and start // PPQ not in fine and following % 6 == 0
+                and (stop - 1) // PPQ not in fine and steps[i] == 3
+                and ends[i] - starts[i] >= 0.20):
+            # Solo a cavallo fra due arrotondamenti usa anche le altre
+            # esecuzioni. Non creare note né cancellare variazioni nette.
+            release = ends[i] * PPQ
+            if i in typical:
+                release = (release + start + typical[i]) / 2
+            stop = min(following, max(start + 6, snap(release / PPQ, 6)))
+            if following - stop == 6 and release >= following - 4 and i not in typical:
+                stop = following
         if following - stop <= 1:
             stop = following
         append(cursor, start, None)
         append(start, stop, i)
         cursor = stop
     append(cursor, total, None)
+    # I bordi interpolati fuori dall'audio non devono creare intere
+    # battute di pausa. Mantieni intatti anacrusi e silenzi reali.
+    if onsets and grid[0] < -0.045 and onsets[0] >= width:
+        bars.pop(0)
+    if (len(bars) > 1 and grid[-1] > performance.duration + 0.045
+            and all(e["note"] is None for e in bars[-1]["events"])):
+        bars.pop()
     return dict(engine=engine, bpm=round(float(60 / np.median(np.diff(grid))), 1),
                 meter=meter, ppq=PPQ, bars=bars)

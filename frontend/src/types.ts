@@ -249,6 +249,7 @@ export interface ScoreSummary {
 }
 
 export interface BassScore extends ScoreSummary {
+  has_mix: boolean;
   rhythm?: {
     engine: string;
     bpm: number;

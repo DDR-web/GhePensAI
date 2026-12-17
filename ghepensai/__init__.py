@@ -5,5 +5,5 @@ try:
 except Exception:
     pass
 
-__version__ = "0.6.5b0"
+__version__ = "0.6.6b0"
 

@@ -38,7 +38,7 @@ const sources = [
 const scoreSteps = [
   { key: 'download', label: 'Modelli' },
   { key: 'load', label: 'Audio' },
-  { key: 'separation', label: 'Separazione' },
+  { key: 'separation', label: 'Separa' },
   { key: 'beats', label: 'Ritmo' },
   { key: 'pitch', label: 'Note' },
   { key: 'export', label: 'Salva' },
@@ -188,11 +188,20 @@ function Measure({
           </button>
         </div>
       </div>
-      <div ref={container} className="space-y-2">
+      <p className="mb-3 text-xs leading-relaxed text-zinc-400">
+        Chiave di basso <Info topic="staff" /> · 0 corda a vuoto · P pausa · ~ legatura
+        <br />
+        Durate sotto la TAB · 1/4 un battito · 1/8 mezzo battito · 1/16 un quarto di battito · T terzina ·
+        punto = +50%
+      </p>
+      <div ref={container}>
         {visibleRows.map((row) => {
           const layout = { bottom: row.bottom, height: row.bottom + 44 };
           return (
-            <div key={row.first} className="flex font-mono text-sm">
+            <div
+              key={row.first}
+              className="flex font-mono text-sm not-first:mt-5 not-first:border-t not-first:border-zinc-600 not-first:pt-5"
+            >
               <div className="w-[50px] shrink-0 pt-6 font-bold text-zinc-400">
                 <BassClef {...layout} meter={meter} />
                 {tab.labels.map((label, i) => (
@@ -321,10 +330,6 @@ function Measure({
           );
         })}
       </div>
-      <p className="text-xs leading-relaxed text-zinc-400">
-        Chiave di basso <Info topic="staff" /> · 0 corda a vuoto · P pausa · ~ legatura · 1/4 quarto ·
-        1/8 ottavo · 1/16 sedicesimo · T terzina · punto = +50%
-      </p>
     </>
   );
 }
@@ -386,6 +391,15 @@ function BassTab({
             <ArrowDownToLine size={14} /> MusicXML · MuseScore
           </a>
         )}
+        {score.rhythm && (
+          <a
+            download
+            href={`/api/scores/${score.score_id}/gp5?tuning=${tuning}`}
+            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-3 py-2 font-bold text-black hover:bg-yellow-200"
+          >
+            <ArrowDownToLine size={14} /> Guitar Pro (.gp5)
+          </a>
+        )}
       </div>
       {score.rhythm ? (
         <Measure
@@ -400,7 +414,7 @@ function BassTab({
         <>
           <p className="mt-3 text-xs text-amber-300">
             {score.rhythm === null
-              ? 'Battiti incerti. La TAB mostra le note in sequenza. Per ottenere lo spartito, prova il brano intero o cambia il metodo di analisi del ritmo.'
+              ? 'Battiti incerti. La TAB mostra le note in sequenza. Per esportare in GP5 servono le battute. Per ottenere lo spartito, prova il brano intero o cambia il metodo di analisi del ritmo.'
               : 'Per aggiungere le battute a questa versione, premi «Ricalcola note e battute».'}
           </p>
           <div className="my-3 flex overflow-x-auto font-mono text-sm">
@@ -468,7 +482,8 @@ function BassTab({
       )}
       {missing > 0 && (
         <p className="mt-2 text-xs text-amber-300">
-          ? · Note fuori estensione con questa accordatura: {missing}
+          ? · Note fuori estensione con questa accordatura: {missing}.
+          {score.rhythm && ' Nel file GP5 diventano pause con il numero MIDI della nota originale.'}
         </p>
       )}
     </section>
@@ -487,6 +502,14 @@ function BassPlayer({
   const audio = useRef<HTMLAudioElement>(null);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [fullSong, setFullSong] = useState(false);
+  const [localSong, setLocalSong] = useState('');
+  useEffect(
+    () => () => {
+      if (localSong) URL.revokeObjectURL(localSong);
+    },
+    [localSong],
+  );
   const [rate, setRate] = useState(1);
   const [failed, setFailed] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -568,6 +591,22 @@ function BassPlayer({
     [score, index, jump],
   );
   const base = '/api/scores/' + score.score_id;
+  const song = score.has_mix ? base + '/mix' : localSong;
+  function switchTrack(url: string, full: boolean) {
+    const el = audio.current;
+    if (!el) return;
+    const position = failed ? now : el.currentTime;
+    const resume = !el.paused;
+    setFailed(false);
+    setFullSong(full);
+    el.defaultPlaybackRate = rate;
+    el.src = url;
+    el.currentTime = position;
+    if (resume)
+      el.play().catch((error) => {
+        if (error.name !== 'AbortError') setFailed(true);
+      });
+  }
   const engine = score.separation_engine;
   const start = Math.floor(now / 10) * 10;
   const visible = score.notes.filter((n) => n.end > start && n.start < start + 10);
@@ -600,10 +639,48 @@ function BassPlayer({
         <Info topic="midi" />
       </div>
       <div className="my-4 rounded-xl border border-zinc-800 bg-[#111] p-3">
-        <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
-          <span className="flex items-center gap-2">
-            <Headphones size={14} /> Traccia di basso <Info topic="player" />
-          </span>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+          <div className="flex flex-wrap items-center gap-2">
+            <Headphones size={14} />
+            {song ? (
+              <select
+                aria-label="Traccia da ascoltare"
+                className="rounded-lg bg-zinc-800 p-2 text-white"
+                value={fullSong ? 'mix' : 'bass'}
+                onChange={(e) => {
+                  const full = e.target.value === 'mix';
+                  switchTrack(full ? song : base + '/audio', full);
+                }}
+              >
+                <option value="bass">Traccia di basso</option>
+                <option value="mix">Brano intero</option>
+              </select>
+            ) : (
+              'Traccia di basso'
+            )}
+            <Info topic="player" />
+            {!score.has_mix && (
+              <label
+                className="cursor-pointer text-[#FFD300] hover:underline focus-within:underline"
+                title="Scegli la stessa versione del brano. Rimane disponibile finché questa trascrizione è aperta."
+              >
+                {localSong ? 'Cambia brano' : 'Apri brano intero'}
+                <input
+                  type="file"
+                  accept="audio/*"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const url = URL.createObjectURL(file);
+                    setLocalSong(url);
+                    switchTrack(url, true);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+          </div>
           <span className="font-mono text-[#FFD300]">
             {time(now)} · {index < 0 ? '—' : pitchName(score.notes[index].pitch)}
           </span>
@@ -634,7 +711,7 @@ function BassPlayer({
           >
             {[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map((r) => (
               <option value={r} key={r}>
-                {r * 100}%
+                ×{r.toLocaleString('it-IT')}
               </option>
             ))}
           </select>
@@ -844,7 +921,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
             <h3 className="mb-4 text-base font-bold">
               Sorgente audio <Info topic="source" />
             </h3>
-            <fieldset disabled={busy} className="space-y-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <div className="flex rounded-lg bg-black/40 p-1">
                 {sources.map(([id, label]) => (
                   <button

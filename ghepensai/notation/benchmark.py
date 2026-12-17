@@ -50,6 +50,31 @@ def corpus(seed: int = 64):
         yield name, audio, RATE, truth
 
 
+def articulation_corpus(seed: int):
+    """Quattro frasi per seme, con e senza sovrapposizione e scarto dal La 440."""
+    rng = np.random.default_rng(seed)
+    for name in ("regular", "detuned", "soft", "soft_detuned"):
+        soft = name.startswith("soft")
+        keys = np.repeat(rng.integers(28, 48, 5), 4) if soft else rng.integers(28, 48, 20)
+        offset = rng.choice([-.44, -.37, .36, .43]) if name.endswith("detuned") else 0
+        spacing = rng.uniform(.31, .59)
+        phases = np.random.default_rng(seed)
+        audio = np.zeros(round((len(keys) * spacing + 1) * RATE))
+        length = round((1.06 if soft else .95) * spacing * RATE)
+        t = np.arange(length) / RATE
+        attack = np.minimum(1, t / (.036 if soft else .008))
+        envelope = attack * np.minimum(1, (t[-1] - t) / .028) * np.exp(-1.6 * t)
+        truth = []
+        for i, key in enumerate(keys):
+            start = round((.24 + i * spacing) * RATE)
+            phase = 2 * np.pi * 440 * 2 ** ((key + offset - 69) / 12) * t
+            tone = sum(amp * np.sin(h * phase + phases.uniform(-np.pi, np.pi))
+                       for h, amp in enumerate((1, .65, .3, .2), 1))
+            audio[start:start + length] += tone * envelope * phases.uniform(.6, 1)
+            truth.append(Note(int(key), start / RATE, (start + length) / RATE, 80, 1))
+        yield f"{name}_{seed}", audio, RATE, truth
+
+
 def metrics(truth, predicted):
     # Appaiamento biunivoco di cardinalità massima entro 50 ms.
     dt = np.abs(np.subtract.outer([n.start for n in truth], [n.start for n in predicted]))
@@ -94,6 +119,8 @@ def main():
     parser.add_argument("--device", choices=["cpu", "cuda", "mps"], default="cpu")
     parser.add_argument("--onnx", type=Path)
     parser.add_argument("--seed", type=int, default=64)
+    parser.add_argument("--articulations", action="store_true",
+                        help="Valuta 32 frasi con dinamiche e intonazioni diverse")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--stems", type=Path, nargs="*", default=[])
     args = parser.parse_args()
@@ -103,7 +130,10 @@ def main():
 
         torch.cuda.reset_peak_memory_stats()
     engine = tracker(args.engine, args.device, args.onnx)
-    cases = list(corpus(args.seed))
+    if args.articulations:
+        cases = [case for seed in range(args.seed, args.seed + 8) for case in articulation_corpus(seed)]
+    else:
+        cases = list(corpus(args.seed))
     transcribe(cases[1][1], RATE, engine)
     result = dict(
         engine=args.engine,

@@ -37,15 +37,21 @@ La versione **1.0** verrà rilasciata quando tutte e tre le aree principali dell
 
 | Ordine UI | Modulo | Stato | Versione |
 | :---: | :--- | :---: | :---: |
-| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.5-beta` |
-| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.5-beta` |
-| **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Basso a 4 corde, player sincronizzato, TAB, MIDI e MusicXML*) | **Basso attivo (Beta)** | `v0.6.5-beta` → `v1.0.0` |
+| **Step 1** | **Sala Prove Mini-Mixer** (*6-stem BS-RoFormer, Noise Gate reale, 3 riverberi Stanza/Sala/Chiesa, anti-distorsione Basso, AI De-Reverb, annullamento job, export singolo strumento & -14 LUFS*) | **Attiva (Beta)** | `v0.6.6-beta` |
+| **Step 2** | **Canzoniere AI** (*Whisper Large-v3-Turbo Vocal-Island VAD + Neural BTC 170+ Beat-Sync arpeggi/metal + Preset Milanese + Structure Engine v2 + Export PDF on-demand/MD/ChordPro & Setlist*) | **Attiva (Beta)** | `v0.3.0-beta` → `v0.6.6-beta` |
+| **Step 3** | **Spartiti & Tablature Nota-per-Nota** (*Basso a 4 corde, player sincronizzato, TAB, MIDI, MusicXML e GP5*) | **Basso attivo (Beta)** | `v0.6.6-beta` → `v1.0.0` |
 
 ---
 
 [Precisione del Canzoniere e del basso — confronto prima e dopo](docs/precisione-fasi-2-3.md)
 
-## Step 3 — Basso (`v0.6.5-beta`)
+## Step 1 — Mixer (`v0.6.6-beta`)
+
+Il pan stereo conserva entrambi i lati della registrazione anche agli estremi. L’anteprima master mostra il volume integrato misurato dopo la limitazione e il picco dei campioni in dBFS. Il livello di −14 LUFS è un obiettivo. La protezione dei picchi a −0,5 dBFS e il limite di guadagno possono impedire di raggiungerlo. Per il silenzio o un frammento troppo breve il valore LUFS appare come un trattino.
+
+Attiva **Stem singoli e ZIP senza effetti** per scaricare le tracce prima del De-Reverb, dei fader e degli effetti di canale. Scegli WAV per ottenere una copia identica degli stem WAV. La scelta non modifica il mix completo e il Minus-One.
+
+## Step 3 — Basso (`v0.6.6-beta`)
 
 In **3. Spartiti & Tab** è attivo il basso. Gli altri strumenti restano visibili e disabilitati.
 
@@ -62,6 +68,10 @@ La trascrizione monofonica usa pYIN + DSP sulla CPU in entrambi i profili. Conse
 **Ritmo** — Beat This! viene caricato su richiesta e condiviso con il Canzoniere. Il primo download richiede circa 78 MB. La griglia segue i battiti locali e stima una metrica prevalente di 3/4 o 4/4. Un basso isolato o sincopato può rendere ambiguo il primo movimento. Se il modello è disattivato o indisponibile, librosa prova a stimare i battiti in 4/4. In assenza di una griglia utilizzabile la TAB mostra la sequenza delle note.
 
 La posizione e la larghezza delle celle seguono il ritmo quantizzato. Un quarto vale un battito, un ottavo mezzo battito e un sedicesimo un quarto di battito. Il punto aggiunge metà del valore. T indica una terzina, P una pausa e ~ la continuazione di una nota. L’audio e il MIDI mantengono il tempo dell’esecuzione.
+
+**Ascolto sincronizzato** — Se disponibile, il mix viene salvato in `mix.wav`. Nel player puoi passare dal basso al brano intero mantenendo posizione e velocità. Per le trascrizioni senza mix usa **Apri brano intero** con la stessa versione della registrazione.
+
+**Guitar Pro (.gp5)** esporta la TAB con la griglia ritmica e l’accordatura selezionata. Le note fuori estensione diventano pause annotate con il numero MIDI. L’esportazione usa la dipendenza separata [PyGuitarPro 0.11](https://pypi.org/project/PyGuitarPro/0.11/) (LGPL-3.0-only).
 
 **Risultati precedenti** — Apri la trascrizione e premi **Ricalcola note e battute**. Viene creata una nuova copia dal WAV locale, senza separare di nuovo il brano. Il filtro riduce i brevi cambi di altezza privi di un nuovo attacco e le instabilità all’inizio della nota. Può perdere abbellimenti legati. Confronta il risultato con l’audio.
 
@@ -81,7 +91,7 @@ python -m ghepensai.notation "bass.wav" > bass.json
 
 [Guida e benchmark AMT](docs/amt-basso-0.6.4.md) per MIDI diagnostico, CREPE e Basic Pitch opzionali. Il MIDI diagnostico è integrato dalla v0.6.5-beta.
 
-## Funzionalità Attive (`v0.6.5-beta`)
+## Funzionalità Attive (`v0.6.6-beta`)
 
 | Categoria | Capacità |
 | --- | --- |

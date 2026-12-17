@@ -46,6 +46,7 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
     @app.get("/api/scores/{score_id}")
     def get_score(score_id: str):
         score = read_score(score_id)
+        score["has_mix"] = (folder(score_id) / "mix.wav").is_file()
         score["tabs"] = {
             key: dict(name=t.name, labels=t.labels, positions=fingering(score["notes"], t))
             for key, t in TUNINGS.items()
@@ -62,20 +63,40 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
             headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.txt"'},
         )
 
-    @app.get("/api/scores/{score_id}/musicxml")
-    def export_musicxml(score_id: str, tuning: str = "standard"):
-        from ghepensai.notation.musicxml import musicxml
-
+    def measured_score(score_id: str, tuning: str):
         if tuning not in TUNINGS:
             raise HTTPException(422, "Accordatura non supportata")
         score = read_score(score_id)
         if not score.get("rhythm"):
             raise HTTPException(409, "Griglia ritmica assente. Ricalcola note e battute.")
+        return score, TUNINGS[tuning]
+
+    @app.get("/api/scores/{score_id}/gp5")
+    def export_gp5(score_id: str, tuning: str = "standard"):
+        from ghepensai.notation.gp5 import gp5
+
         return Response(
-            musicxml(score, TUNINGS[tuning]),
+            gp5(*measured_score(score_id, tuning)),
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.gp5"'},
+        )
+
+    @app.get("/api/scores/{score_id}/musicxml")
+    def export_musicxml(score_id: str, tuning: str = "standard"):
+        from ghepensai.notation.musicxml import musicxml
+
+        return Response(
+            musicxml(*measured_score(score_id, tuning)),
             media_type="application/vnd.recordare.musicxml+xml",
             headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.musicxml"'},
         )
+
+    @app.get("/api/scores/{score_id}/mix")
+    def mix(score_id: str):
+        path = folder(score_id) / "mix.wav"
+        if not path.is_file():
+            raise HTTPException(404, "Brano intero non disponibile")
+        return FileResponse(path, media_type="audio/wav")
 
     @app.get("/api/scores/{score_id}/audio")
     def audio(score_id: str):
@@ -105,11 +126,14 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
     ):
         score_id = uuid.uuid4().hex
         stage = root / f".{score_id}"
-        rhythm_path = None
+        rhythm_path = mix_path = None
         if source == "saved":
             if file:
                 raise HTTPException(400, "Seleziona solo una trascrizione")
             path = folder(session_id) / "bass.wav"
+            mix_path = path.with_name("mix.wav")
+            if mix_path.is_file():
+                rhythm_path = mix_path
             title = read_score(session_id)["title"]
             tier_used = None
         elif source == "mixer":
@@ -120,6 +144,8 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
                 raise HTTPException(404, "Stem di basso non disponibile nella sessione")
             path = Path(session.stems["bass"])
             title = session.title
+            if session.source_audio:
+                mix_path = Path(session.source_audio)
             for candidate in (session.source_audio, session.stems.get("drums")):
                 if candidate and Path(candidate).is_file() and Path(candidate).suffix.lower() == ".wav":
                     rhythm_path = Path(candidate)
@@ -140,7 +166,7 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
                 with path.open("wb") as stream:
                     shutil.copyfileobj(file.file, stream)
             job_id = jobs.submit_score(score_id, path, title, source, tier_used, stage,
-                                       rhythm_path, neural_beats)
+                                       rhythm_path, neural_beats, mix_path)
         except Exception:
             shutil.rmtree(stage, ignore_errors=True)
             raise
@@ -148,7 +174,7 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
 
 
 def run_bass(path, title, source, tier, stage, score_id, check, report,
-             rhythm_path=None, neural_beats=True):
+             rhythm_path=None, neural_beats=True, mix_path=None):
     from datetime import datetime, timezone
 
     import soundfile as sf
@@ -178,12 +204,17 @@ def run_bass(path, title, source, tier, stage, score_id, check, report,
         if "bass" not in stems:
             raise ValueError("Il separatore non ha prodotto lo stem di basso")
         stem = Path(stems["bass"])
-        rhythm_path = info.wav_path
+        rhythm_path = mix_path = info.wav_path
     elif path.suffix.lower() == ".wav":
         stem = path
     else:
         stem = load_audio(path, cache_dir=work, normalize=False).wav_path
     check()
+    if mix_path and mix_path.is_file() and mix_path.suffix.lower() in SUPPORTED_FORMATS:
+        if mix_path.suffix.lower() != ".wav":
+            mix_path = load_audio(mix_path, cache_dir=work, normalize=False).wav_path
+        shutil.copyfile(mix_path, stage / "mix.wav")
+        check()
     start = 0.60 if source == "mix" else 0.10
     analyzer = BPMAnalyzer()
     analyzer.use_beat_this &= neural_beats

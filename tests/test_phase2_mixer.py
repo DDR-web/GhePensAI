@@ -258,7 +258,7 @@ class TestPhase2MixerAPI:
         }
         sess = MixerSession(
             session_id="mix_test_01",
-            title="Prova Sala Test",
+            title="Prova Sala Test 音楽",
             created_at="2026-12-04T18:00:00",
             source_audio=str(src_wav),
             duration_seconds=1.5,
@@ -381,3 +381,65 @@ class TestPhase2MixerAPI:
             out_rev = apply_channel_dsp(burst_stereo, sr, ch_rev)
             energies[rtype] = float(np.sqrt(np.mean(out_rev[:, tail_slice] ** 2)))
         assert energies["church"] > energies["hall"] > energies["room"], f"Unexpected reverb tail order: {energies}"
+
+
+def test_master_meter_matches_final_audio(tmp_path):
+    import pyloudnorm as pyln
+
+    from ghepensai.mixer.engine import _apply_master_loudness
+
+    sr = 44100
+    tone = np.tile(.2 * np.sin(np.arange(sr) * 2 * np.pi * 440 / sr), (2, 1))
+    for transient in (False, True):
+        if transient:
+            tone[:, sr // 2] = 4
+        audio, lufs, peak = _apply_master_loudness(tone, sr)
+        assert peak <= -.5
+        assert np.max(np.abs(audio)) <= 10 ** (-.5 / 20) + 1e-6
+        assert lufs == pytest.approx(pyln.Meter(sr).integrated_loudness(audio.T), abs=.01)
+        if not transient:
+            assert lufs == pytest.approx(-14, abs=.05)
+    assert _apply_master_loudness(tone[:, :100], sr)[1] is None
+    assert _apply_master_loudness(np.zeros_like(tone), sr)[1] is None
+
+
+def test_stereo_pan_preserves_opposite_side():
+    from ghepensai.mixer.engine import _apply_constant_power_pan
+
+    signal = np.eye(2, dtype=np.float32)
+    for pan, side in [(-1, 0), (1, 1)]:
+        out = _apply_constant_power_pan(signal, pan)
+        np.testing.assert_allclose(out[side], [1, 1])
+        np.testing.assert_allclose(out[1-side], 0, atol=1e-6)
+    np.testing.assert_array_equal(signal, np.eye(2))
+
+
+def test_raw_stem_and_zip_ignore_dereverb(tmp_path):
+    from ghepensai.mixer.engine import export_single_stem
+
+    original = _make_tone_wav(tmp_path / "source.wav", 110)
+    dry = _make_tone_wav(tmp_path / "dry.wav", 660)
+    state = build_preset_state("rehearsal_fix")
+    state.channels["vocals"].dereverb = True
+    for dsp in [False, True]:
+        opts = dict(stems={"vocals": str(original)}, mixer_state=state,
+                    dereverbed_stems={"vocals": str(dry)}, apply_dsp=dsp)
+        single = export_single_stem(stem_name="vocals", output_path=tmp_path / "one.wav", **opts)
+        archive = export_stems_zip(zip_path=tmp_path / "all.zip", **opts)
+        with zipfile.ZipFile(archive) as zf:
+            assert zf.read(zf.namelist()[0]) == single.read_bytes()
+        assert (single.read_bytes() == original.read_bytes()) is not dsp
+
+
+def test_silent_mix_preserves_short_and_unequal_lengths(tmp_path):
+    stems = {name: str(_make_tone_wav(tmp_path / f"{name}.wav", duration=d))
+             for name, d in [("vocals", .1), ("piano", .3)]}
+    state = build_preset_state("raw")
+    for muted in (False, True):
+        for ch in state.channels.values():
+            ch.mute = muted
+        path = tmp_path / "mix.wav"
+        render_mix(stems, state, path)
+        data, sr = sf.read(path)
+        assert len(data) == round(.3 * sr)
+        assert bool(np.any(data)) != muted

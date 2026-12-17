@@ -600,7 +600,7 @@ export default function App() {
                 title="Clicca per controllare aggiornamenti su GitHub"
                 className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFD300] transition hover:bg-zinc-700"
               >
-                {sysInfo?.version || 'v0.6.5-beta'}
+                {sysInfo?.version || 'v0.6.6-beta'}
               </button>
               {updateInfo?.update_available && (
                 <button

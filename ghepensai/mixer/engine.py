@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -227,12 +228,14 @@ def _apply_constant_power_pan(stereo: np.ndarray, pan: float) -> np.ndarray:
     p = float(np.clip(pan, -1.0, 1.0))
     if abs(p) < 1e-4:
         return stereo
-    angle = (p + 1.0) * (math.pi / 4.0)
-    gain_l = math.cos(angle) * math.sqrt(2.0)
-    gain_r = math.sin(angle) * math.sqrt(2.0)
+    # Come StereoPannerNode con ingresso stereo: trasferisci il canale
+    # opposto verso il lato scelto senza perderne il contenuto agli estremi.
+    angle = abs(p) * math.pi / 2
+    near = 0 if p < 0 else 1
+    far = 1 - near
     out = stereo.copy()
-    out[0] *= gain_l
-    out[1] *= gain_r
+    out[near] += stereo[far] * math.sin(angle)
+    out[far] *= math.cos(angle)
     return out
 
 
@@ -420,12 +423,12 @@ def apply_channel_dsp(
         except Exception:
             out = out * (0.92 / peak_after)
 
+    out = _apply_constant_power_pan(out, channel.pan)
     # Hard-ceiling safety guard (previene overshoot sul primo campione del Limiter)
     post_lim_peak = float(np.max(np.abs(out))) if out.size else 0.0
     if post_lim_peak > 0.96:
         out = out * (0.96 / post_lim_peak)
 
-    out = _apply_constant_power_pan(out, channel.pan)
     return out.astype(np.float32, copy=False)
 
 
@@ -439,62 +442,50 @@ def _apply_master_loudness(
     sample_rate: int,
     target_lufs: float = -14.0,
     master_gain_db: float = 0.0,
-) -> tuple[np.ndarray, float, float]:
-    """
-    Applica Master Gain, Limiter anti-clipping (`pedalboard`) e normalizzazione
-    `-14 LUFS` (`pyloudnorm`) garantendo 0 clipping.
-    Restituisce `(audio_cf, integrated_lufs, peak_dbfs)`.
-    """
+) -> tuple[np.ndarray, float | None, float]:
+    """Normalizza il mix e misura il risultato dopo la protezione dei picchi."""
     out = np.ascontiguousarray(mix_cf, dtype=np.float32)
-    if abs(master_gain_db) > 1e-4:
-        out = out * (10.0 ** (master_gain_db / 20.0))
+    if not out.size or np.max(np.abs(out)) < 1e-6:
+        return out, None, -120.0
 
-    peak_pre = float(np.max(np.abs(out))) if out.size else 0.0
-    if peak_pre < 1e-6:
-        return out, -70.0, -120.0
+    def loudness() -> float | None:
+        if out.shape[1] < math.ceil(sample_rate * 0.4):
+            return None
+        try:
+            import pyloudnorm as pyln
 
-    # 1. Pre-limiter morbido se la somma degli stem eccede 0 dBFS
-    try:
-        from pedalboard import Limiter, Pedalboard
+            value = float(pyln.Meter(sample_rate).integrated_loudness(out.T))
+            return value if math.isfinite(value) else None
+        except Exception as exc:
+            logger.warning("Misura LUFS non disponibile: %s", exc)
+            return None
 
-        if peak_pre > 0.95:
-            out = Pedalboard([Limiter(threshold_db=-1.0, release_ms=80.0)])(out, sample_rate)
-    except Exception:
-        if peak_pre > 0.98:
-            out = out * (0.98 / peak_pre)
+    measured = loudness()
+    gain_db = master_gain_db
+    if measured is not None and measured > -60:
+        gain_db += float(np.clip(target_lufs - measured - master_gain_db, -18, 18))
+    out = out * (10.0 ** (gain_db / 20.0))
 
-    # 2. Misurazione & normalizzazione LUFS (ITU-R BS.1770-4 via pyloudnorm)
-    integrated_lufs = -14.0
-    try:
-        import pyloudnorm as pyln
+    # Il limiter di Pedalboard introduce anche guadagno. Usalo solo se
+    # necessario e verifica il livello effettivo dopo la compressione.
+    ceiling = 10 ** (-0.5 / 20)
+    if np.max(np.abs(out)) > ceiling:
+        try:
+            from pedalboard import Limiter, Pedalboard
 
-        # pyloudnorm richiede shape [N, C] e durata >= 0.4s per BS.1770 block size
-        if out.shape[1] >= int(sample_rate * 0.5):
-            meter = pyln.Meter(sample_rate)
-            audio_nc = out.T.astype(np.float64)
-            measured = float(meter.integrated_loudness(audio_nc))
-            if math.isfinite(measured) and measured > -60.0:
-                gain_db = float(np.clip(target_lufs - measured, -18.0, 18.0))
-                out = out * (10.0 ** (gain_db / 20.0))
-                integrated_lufs = measured + gain_db
-    except Exception as exc:
-        logger.debug("Normalizzazione pyloudnorm saltata: %s", exc)
+            out = Pedalboard([Limiter(threshold_db=-0.5, release_ms=60.0)])(out, sample_rate)
+        except Exception as exc:
+            logger.warning("Limiter non disponibile, riduzione lineare: %s", exc)
+        peak = float(np.max(np.abs(out)))
+        scale = ceiling / max(peak, ceiling)
+        limited = loudness()
+        if limited is not None and measured is not None and measured > -60:
+            scale = min(scale, 10 ** ((measured + gain_db - limited) / 20))
+        out *= scale
 
-    # 3. Final True-Peak Safety Limiter (-0.5 dBFS) -> ZERO CLIPPING GARANTITO
-    try:
-        from pedalboard import Limiter, Pedalboard
-
-        out = Pedalboard([Limiter(threshold_db=-0.5, release_ms=60.0)])(out, sample_rate)
-    except Exception:
-        pass
-
-    peak_post = float(np.max(np.abs(out))) if out.size else 0.0
-    if peak_post > 0.99:
-        out = out * (0.99 / peak_post)
-        peak_post = 0.99
-
-    peak_dbfs = round(20.0 * math.log10(max(peak_post, 1e-7)), 2)
-    return out.astype(np.float32, copy=False), round(integrated_lufs, 2), peak_dbfs
+    final = loudness()
+    peak_dbfs = 20 * math.log10(max(float(np.max(np.abs(out))), 1e-7))
+    return out, round(final, 2) if final is not None else None, round(peak_dbfs, 2)
 
 
 def _write_audio_file(
@@ -592,7 +583,7 @@ def render_mix(
         for k in stems
     )
 
-    processed_tracks: list[np.ndarray] = []
+    mix = np.zeros((2, 0), dtype=np.float32)
     active_stems: list[str] = []
     max_len = 0
 
@@ -624,23 +615,18 @@ def render_mix(
             channel=ch,
             room_cleanup=mixer_state.room_cleanup,
         )
-        processed_tracks.append(dsp_audio)
+        if dsp_audio.shape[1] > max_len:
+            mix = np.pad(mix, ((0, 0), (0, dsp_audio.shape[1] - max_len)))
+        mix[:, :dsp_audio.shape[1]] += dsp_audio
+        del stereo
         active_stems.append(stem_name)
-        max_len = max(max_len, dsp_audio.shape[1])
+        max_len = mix.shape[1]
+        del dsp_audio
 
     if max_len == 0:
-        # Tutti mutati -> genera 1 secondo di silenzio valido invece di crashare
-        first_existing = next((Path(p) for p in stems.values() if Path(p).exists()), None)
-        if first_existing is not None:
-            info = sf.info(str(first_existing))
-            max_len = max(sample_rate, int(info.duration * sample_rate))
-        else:
-            max_len = sample_rate
-        mix = np.zeros((2, max_len), dtype=np.float32)
-    else:
-        mix = np.zeros((2, max_len), dtype=np.float32)
-        for trk in processed_tracks:
-            mix[:, : trk.shape[1]] += trk
+        # Anche in silenzio preserva la durata effettiva della sessione.
+        durations = (sf.info(str(p)).duration for p in stems.values() if Path(p).is_file())
+        mix = np.zeros((2, round(max(durations, default=1.0) * sample_rate)), dtype=np.float32)
 
     mastered, lufs, peak_dbfs = _apply_master_loudness(
         mix,
@@ -673,42 +659,23 @@ def export_stems_zip(
     """Impacchetta tutti gli stem separati (grezzi o con DSP applicato) in un archivio `.zip`."""
     zip_path = Path(zip_path)
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    derev_map = dereverbed_stems or {}
-    channels_map = mixer_state.channels or {}
     fmt = audio_format.lower().lstrip(".")
 
     with tempfile.TemporaryDirectory(prefix="ghepensai_stems_zip_") as tmpdir:
         tmp = Path(tmpdir)
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for stem_name, raw_path_str in stems.items():
-                ch = channels_map.get(stem_name) or StemChannelState(stem_name=stem_name)
-                src_path = Path(raw_path_str)
-                if ch.dereverb and stem_name in derev_map and Path(derev_map[stem_name]).exists():
-                    src_path = Path(derev_map[stem_name])
-                if not src_path.exists():
+                if not Path(raw_path_str).is_file():
                     continue
-
                 label_it = STEM_LABELS_IT.get(stem_name, stem_name)
                 out_name = f"{stem_name}_{label_it.lower()}.{fmt}"
-                if not apply_dsp and fmt == "wav" and src_path.suffix.lower() == ".wav":
-                    zf.write(src_path, arcname=out_name)
-                else:
-                    stereo = _load_stem_resampled(src_path, target_sr=sample_rate)
-                    if apply_dsp:
-                        # Esporta stem singolo con i suoi macro DSP (ma non mutarlo nello ZIP)
-                        ch_export = ch.model_copy(update={"mute": False, "solo": False})
-                        stereo = apply_channel_dsp(
-                            stereo,
-                            sample_rate=sample_rate,
-                            channel=ch_export,
-                            room_cleanup=mixer_state.room_cleanup,
-                        )
-                    peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
-                    if peak > 0.99:
-                        stereo = stereo * (0.99 / peak)
-                    out_file = tmp / out_name
-                    _write_audio_file(stereo, sample_rate, out_file, audio_format=fmt)
-                    zf.write(out_file, arcname=out_name)
+                out_file = export_single_stem(
+                    stems, stem_name, mixer_state, tmp / out_name,
+                    dereverbed_stems=dereverbed_stems, apply_dsp=apply_dsp,
+                    audio_format=fmt, sample_rate=sample_rate,
+                )
+                zf.write(out_file, arcname=out_name)
+                out_file.unlink()
     return zip_path
 
 
@@ -733,7 +700,11 @@ def export_single_stem(
     ch = channels_map.get(key) or StemChannelState(stem_name=key)
 
     src_path = Path(stems[key])
-    if ch.dereverb and key in derev_map:
+    if not apply_dsp and audio_format.lower().lstrip(".") == "wav" and src_path.suffix.lower() == ".wav":
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        return Path(shutil.copyfile(src_path, destination))
+    if apply_dsp and ch.dereverb and key in derev_map:
         cand = Path(derev_map[key])
         if cand.exists() and cand.stat().st_size > 0:
             src_path = cand
@@ -750,17 +721,10 @@ def export_single_stem(
             room_cleanup=mixer_state.room_cleanup,
         )
 
-    # True-peak safety limiter a -0.5 dBFS
+    # Evita una seconda compressione nei download dei singoli canali.
     peak = float(np.max(np.abs(stereo))) if stereo.size else 0.0
-    if peak > 0.944:
-        try:
-            from pedalboard import Limiter, Pedalboard
-
-            stereo = Pedalboard([Limiter(threshold_db=-0.5, release_ms=60.0)])(stereo, sample_rate)
-        except Exception:
-            stereo = stereo * (0.944 / peak)
-        peak2 = float(np.max(np.abs(stereo))) if stereo.size else 0.0
-        if peak2 > 0.99:
-            stereo = stereo * (0.99 / peak2)
+    ceiling = 10 ** (-0.5 / 20) if apply_dsp else 1.0
+    if peak > ceiling:
+        stereo *= ceiling / peak
 
     return _write_audio_file(stereo, sample_rate, Path(output_path), audio_format=audio_format)

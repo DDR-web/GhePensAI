@@ -240,13 +240,16 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   const [showLogs, setShowLogs] = useState(false);
 
   // Export & Master Preview & Songbook Handoff state
+  const [rawStems, setRawStems] = useState(false);
   const [exportFormat, setExportFormat] = useState<MixerAudioFormat>('mp3');
   const [minusOneStem, setMinusOneStem] = useState<ChannelMeta['key']>('vocals');
   const [exportingMode, setExportingMode] = useState<string | null>(null);
   const [sendingToSongbook, setSendingToSongbook] = useState(false);
   const [masterPreviewMeta, setMasterPreviewMeta] = useState<{
     preview_url: string;
-    integrated_lufs: number;
+    sessionId: string;
+    state: MixerState;
+    integrated_lufs: number | null;
     peak_dbfs: number;
   } | null>(null);
   const [renderingMaster, setRenderingMaster] = useState(false);
@@ -585,11 +588,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     try {
       const meta = await api.renderMixerPreview(activeSession.session_id, mixerState);
       setMasterPreviewMeta({
+        sessionId: activeSession.session_id,
+        state: mixerState,
         preview_url: `${meta.preview_url}?t=${Date.now()}`,
         integrated_lufs: meta.integrated_lufs,
         peak_dbfs: meta.peak_dbfs,
       });
-      showToast(`Master Pedalboard pronto (${meta.integrated_lufs} LUFS · peak ${meta.peak_dbfs} dBFS)`);
+      showToast(`Master Pedalboard pronto (${meta.integrated_lufs ?? "—"} LUFS · peak ${meta.peak_dbfs} dBFS)`);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Errore rendering master preview');
     } finally {
@@ -610,7 +615,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         audio_format: exportFormat,
         exclude_stem: mode === 'minus_one' ? minusOneStem : undefined,
         target_stem: mode === 'single_stem' ? targetStem : undefined,
-        apply_dsp: true,
+        apply_dsp: mode === 'single_stem' || mode === 'stems_zip' ? !rawStems : true,
         mixer_state: mixerState,
       });
       const safeTitle = activeSession.title.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'mix';
@@ -1586,10 +1591,10 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     )}
                   </button>
 
-                  {masterPreviewMeta && (
+                  {masterPreviewMeta?.sessionId === activeSession?.session_id && masterPreviewMeta?.state === mixerState && (
                     <div className="rounded-lg border border-zinc-700 bg-black/50 p-2">
                       <div className="mb-1 flex justify-between font-mono text-[10px] text-emerald-400">
-                        <span>Master {masterPreviewMeta.integrated_lufs} LUFS</span>
+                        <span>Master {masterPreviewMeta.integrated_lufs ?? '—'} LUFS</span>
                         <span>Peak {masterPreviewMeta.peak_dbfs} dBFS</span>
                       </div>
                       <audio
@@ -1635,6 +1640,21 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       </button>
                     ))}
                   </div>
+
+                  <label className="mt-3 flex items-center gap-2 text-xs text-zinc-200">
+                    <input
+                      type="checkbox"
+                      className="accent-[#FFD300]"
+                      checked={rawStems}
+                      onChange={(e) => setRawStems(e.target.checked)}
+                    />
+                    Stem singoli e ZIP senza effetti
+                  </label>
+                  {rawStems && (
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      Prima di fader e De-Reverb. Scegli WAV per conservare i file originali.
+                    </p>
+                  )}
 
                   {/* Minus-One instrument picker */}
                   <div className="mt-2.5 flex gap-1.5">

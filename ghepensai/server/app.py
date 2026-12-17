@@ -40,6 +40,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
 from ghepensai import config
@@ -104,7 +105,7 @@ class MixerDereverbRequest(BaseModel):
 
 
 class MixerExportRequest(BaseModel):
-    mode: str = "mix"  # "mix" | "minus_one" | "stems_zip" | "single_stem"
+    mode: Literal["mix", "minus_one", "stems_zip", "single_stem"] = "mix"
     audio_format: str = "mp3"  # "wav" | "mp3" | "flac"
     exclude_stem: Optional[str] = None
     target_stem: Optional[str] = None
@@ -1032,81 +1033,45 @@ def create_app(
         sess = _mixer_store.get(session_id)
         if sess is None:
             raise HTTPException(status_code=404, detail="Sessione mixer non trovata")
+        fmt = req.audio_format.lower().lstrip(".")
+        media = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}
+        if fmt not in media:
+            raise HTTPException(400, "Formato export non valido (usa wav, mp3, flac)")
+        stem = (req.target_stem or "").strip().lower()
+        exclude = req.exclude_stem if req.mode == "minus_one" else None
+        if req.mode == "single_stem" and stem not in sess.stems:
+            raise HTTPException(400, "Strumento non disponibile nella sessione")
+        if req.mode == "minus_one" and exclude not in sess.stems:
+            raise HTTPException(400, "Seleziona uno strumento presente nella sessione")
         active_state = req.mixer_state or sess.mixer_state
         if req.mixer_state is not None:
             sess.mixer_state = req.mixer_state
             _mixer_store.save(sess)
 
-        fmt = req.audio_format.lower().lstrip(".")
-        if fmt not in ("wav", "mp3", "flac"):
-            raise HTTPException(status_code=400, detail="Formato export non valido (usa wav, mp3, flac)")
-        safe_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in sess.title) or session_id
-
-        with tempfile.TemporaryDirectory(prefix="ghepensai_mix_export_") as tmpdir:
-            tmp_root = Path(tmpdir)
+        title = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in sess.title)
+        safe_name = title[:48] or session_id
+        temp = tempfile.TemporaryDirectory(prefix="ghepensai_mix_export_")
+        try:
+            root = Path(temp.name)
+            common = dict(dereverbed_stems=sess.dereverbed_stems, audio_format=fmt,
+                          sample_rate=sess.sample_rate)
             if req.mode == "stems_zip":
-                zip_out = tmp_root / f"{safe_name}_stems.zip"
-                export_stems_zip(
-                    stems=sess.stems,
-                    mixer_state=active_state,
-                    zip_path=zip_out,
-                    dereverbed_stems=sess.dereverbed_stems,
-                    apply_dsp=req.apply_dsp,
-                    audio_format=fmt,
-                    sample_rate=sess.sample_rate,
-                )
-                data = zip_out.read_bytes()
-                return Response(
-                    content=data,
-                    media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{safe_name}_stems.zip"'},
-                )
-
-            if req.mode == "single_stem":
-                stem_key = (req.target_stem or "").strip().lower()
-                if not stem_key or stem_key not in sess.stems:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Strumento '{req.target_stem}' non valido o non disponibile nella sessione.",
-                    )
-                out_file = tmp_root / f"{safe_name}_{stem_key}.{fmt}"
-                export_single_stem(
-                    stems=sess.stems,
-                    stem_name=stem_key,
-                    mixer_state=active_state,
-                    output_path=out_file,
-                    dereverbed_stems=sess.dereverbed_stems,
-                    apply_dsp=req.apply_dsp,
-                    audio_format=fmt,
-                    sample_rate=sess.sample_rate,
-                )
-                data = out_file.read_bytes()
-                media_map = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}
-                return Response(
-                    content=data,
-                    media_type=media_map[fmt],
-                    headers={"Content-Disposition": f'attachment; filename="{safe_name}_{stem_key}.{fmt}"'},
-                )
-
-            exclude = req.exclude_stem if req.mode == "minus_one" else None
-            suffix = f"_no_{exclude}" if exclude else "_mix"
-            out_file = tmp_root / f"{safe_name}{suffix}.{fmt}"
-            render_mix(
-                stems=sess.stems,
-                mixer_state=active_state,
-                output_path=out_file,
-                dereverbed_stems=sess.dereverbed_stems,
-                exclude_stem=exclude,
-                audio_format=fmt,
-                sample_rate=sess.sample_rate,
+                path = root / f"{safe_name}_stems.zip"
+                export_stems_zip(sess.stems, active_state, path, apply_dsp=req.apply_dsp, **common)
+            elif req.mode == "single_stem":
+                path = root / f"{safe_name}_{stem}.{fmt}"
+                export_single_stem(sess.stems, stem, active_state, path, apply_dsp=req.apply_dsp, **common)
+            else:
+                suffix = f"_no_{exclude}" if exclude else "_mix"
+                path = root / f"{safe_name}{suffix}.{fmt}"
+                render_mix(sess.stems, active_state, path, exclude_stem=exclude, **common)
+            return FileResponse(
+                path, filename=path.name, media_type="application/zip" if req.mode == "stems_zip" else media[fmt],
+                background=BackgroundTask(temp.cleanup),
             )
-            data = out_file.read_bytes()
-            media_map = {"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac"}
-            return Response(
-                content=data,
-                media_type=media_map[fmt],
-                headers={"Content-Disposition": f'attachment; filename="{safe_name}{suffix}.{fmt}"'},
-            )
+        except Exception:
+            temp.cleanup()
+            raise
 
     @app.post("/api/mixer/sessions/{session_id}/send-to-songbook")
     def send_mixer_to_songbook(

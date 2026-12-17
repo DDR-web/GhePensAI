@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d, median_filter
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, median_filter
 from scipy.signal import find_peaks, resample_poly
 
 from .pitch import HIGH, HOP, LOW, RATE, Check, Tracker, pyin
@@ -57,24 +57,32 @@ def attacks(x: np.ndarray, check: Check) -> tuple[np.ndarray, np.ndarray]:
     return energy, peaks[energy[peaks + 2] > 0.4 * energy[peaks - 2]]
 
 
-def correct_octave(pitch: int, audio: np.ndarray) -> int:
+def correct_octave(pitch: int, audio: np.ndarray, tuning: float = 0.0) -> int:
     """Recupera una fondamentale attenuata se sono presenti anche armoniche dispari."""
     if pitch - 12 < LOW or len(audio) < RATE * 0.075:
         return pitch
     x = audio[:4096]
     spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x)), n=8192))
-    sub = 440 * 2 ** ((pitch - 81) / 12)
+    sub = 440 * 2 ** ((pitch + tuning - 81) / 12)
 
-    def power(harmonic: int) -> float:
+    # Su note brevi i fianchi della seconda armonica entrano nelle finestre
+    # adiacenti. Occorrono due massimi locali, non solo energia nelle bande.
+    def peak(harmonic: int) -> float:
         center = round(harmonic * sub * 8192 / RATE)
-        return float(spectrum[center - 3 : center + 4].max())
+        radius = max(1, round(center * 0.035))
+        band = spectrum[center - radius - 1 : center + radius + 2]
+        i = int(band.argmax())
+        return float(band[i]) if 0 < i < len(band) - 1 else 0.0
 
-    if power(1) > 0.12 * power(2) and power(3) > 0.13 * power(2):
-        return pitch - 12
+    main = peak(2)
+    if main and peak(1) > 0.12 * main and peak(3) > 0.13 * main:
+        # Conferma la periodicità prima di dimezzare una frequenza stabile.
+        if short_pitch(x, tuning)[0] == pitch - 12:
+            return pitch - 12
     return pitch
 
 
-def short_pitch(x: np.ndarray) -> tuple[int, float]:
+def short_pitch(x: np.ndarray, tuning: float = 0.0) -> tuple[int, float]:
     """Autocorrelazione normalizzata per attacchi più brevi della finestra pYIN."""
     y = resample_poly(x, 1, 4)
     y -= y.mean()
@@ -92,15 +100,36 @@ def short_pitch(x: np.ndarray) -> tuple[int, float]:
     k = peaks[np.argmax(corr[peaks] >= corr[peaks].max() - 0.08)]
     a, b, c = corr[k - 1 : k + 2]
     period = k + 0.5 * (a - c) / (a - 2 * b + c)
-    key = round(69 + 12 * np.log2(4000 / period / 440))
+    key = round(69 + 12 * np.log2(4000 / period / 440) - tuning)
     return (key, float(b)) if LOW <= key <= HIGH else (0, 0)
+
+
+def _tuning_offset(pitches: np.ndarray, prob: np.ndarray) -> float:
+    """Scarto comune in semitoni. La media circolare evita il salto a ±50 cent."""
+    reliable = pitches[(prob >= 0.5) & (pitches > 0)]
+    if len(reliable) < 300:
+        return 0.0
+    # Servono più note e stime concordi in due porzioni della registrazione.
+    phases = np.exp(2j * np.pi * reliable)
+    center = phases.mean()
+    offset = float(np.angle(center) / (2 * np.pi))
+    if not 0.12 <= abs(offset) <= 0.47:
+        return 0.0
+    for part in np.array_split(phases, 2):
+        estimate = part.mean()
+        if abs(estimate) < 0.70 or abs(np.angle(estimate) / (2 * np.pi) - offset) > 0.08:
+            return 0.0
+    _, counts = np.unique(np.rint(reliable - offset), return_counts=True)
+    return offset if np.count_nonzero(counts >= 20) >= 3 else 0.0
 
 
 def segment(x: np.ndarray, pitches: np.ndarray, prob: np.ndarray, check: Check) -> list[Note]:
     energy, peaks = attacks(x, check)
     n = len(energy)
     pitches = median_filter(pitches[:n].astype(float), size=5)
-    prob = prob[:n]
+    prob = prob[:n].copy()
+    tuning = _tuning_offset(pitches, prob)
+    pitches[pitches > 0] -= tuning
     local = maximum_filter1d(energy, size=201)
     voiced = (energy > np.maximum(0.002, local * 0.035)) & (prob >= 0.10)
     keys = np.where(voiced, np.rint(pitches), 0).astype(int)
@@ -121,7 +150,7 @@ def segment(x: np.ndarray, pitches: np.ndarray, prob: np.ndarray, check: Check) 
             best = a + 2 + np.argmax(prob[center])
             key = keys[best]
             if not key or prob[best] < 0.25:
-                fallback, score = short_pitch(x[(a + 1) * HOP : b * HOP])
+                fallback, score = short_pitch(x[(a + 1) * HOP : b * HOP], tuning)
                 if fallback:
                     key = fallback
                     prob[a:b] = score
@@ -144,7 +173,7 @@ def segment(x: np.ndarray, pitches: np.ndarray, prob: np.ndarray, check: Check) 
         check()
         if b - a < 4 or keys[a] == 0:
             continue
-        key = correct_octave(int(keys[a]), x[a * HOP : b * HOP])
+        key = correct_octave(int(keys[a]), x[a * HOP : b * HOP], tuning)
         velocity = int(np.clip(127 * np.sqrt(energy[a:b].max()), 1, 127))
         notes.append(
             Note(
@@ -155,7 +184,176 @@ def segment(x: np.ndarray, pitches: np.ndarray, prob: np.ndarray, check: Check) 
                 float(np.clip(np.median(prob[a:b]), 0, 1)),
             )
         )
-    return clean_tails(notes, peaks, pitches, energy)
+    notes = clean_tails(notes, peaks, pitches, energy)
+    notes = refine_attacks(notes, peaks, energy, pitches, check)
+    notes = recover_gaps(notes, energy, pitches, x, check, tuning)
+    return _articulations(notes, x, energy, peaks, pitches, tuning, check)
+
+
+def _partials(x: np.ndarray, frame: int, key: float) -> np.ndarray:
+    """Ampiezza e fase delle prime quattro armoniche su 80 ms."""
+    start = (frame - 4) * HOP
+    size = 8 * HOP
+    y = x[start:start + size]
+    freq = 440 * 2 ** ((key - 69) / 12)
+    phase = (2j * np.pi * freq / RATE) * np.arange(size)
+    return np.exp(phase * np.arange(1, 5)[:, None]) @ (y * np.hanning(size))
+
+
+def _new_pluck(x: np.ndarray, frame: int, key: float) -> bool:
+    # Il tremolo modula il volume ma conserva le relazioni di fase fra
+    # armoniche. Un nuovo pizzicato cambia l'onda e rinnova le armoniche.
+    before = _partials(x, frame - 5, key)
+    after = _partials(x, frame + 6, key)
+    left, right = np.abs(before), np.abs(after)
+    if np.count_nonzero((right > right.max() * 0.12) & (right > left * 1.25)) < 2:
+        return False
+    if left.max() < right.max() * 0.2:
+        return True
+    # La fase assoluta varia con il tempo. Confronta le fasi relative
+    # a una parziale presente in entrambe le finestre, anche se manca la F0.
+    weights = np.minimum(left / left.max(), right / right.max())
+    anchor = int(np.argmax(weights))
+    angles = np.angle(after * before.conj())
+    relative = (anchor + 1) * angles - angles[anchor] * np.arange(1, 5)
+    return bool(np.any((weights > 0.1) & (np.cos(relative) < 0.65)))
+
+
+def _articulations(notes: list[Note], x, energy, peaks, pitches, tuning, check: Check) -> list[Note]:
+    """Separa i riattacchi morbidi e riunisci le code interrotte dal tracker."""
+    envelope = gaussian_filter1d(energy, 1.2)
+    result = []
+    attacks = {int(p) + delta for p in peaks for delta in range(-3, 4)}
+    for note in notes:
+        check()
+        a, z = round(note.start * 100), round(note.end * 100)
+        if result and note.pitch == result[-1].pitch and a not in attacks:
+            prev = result[-1]
+            end = round(prev.end * 100)
+            if (a - end <= 8 and z - a <= 20 and end - round(prev.start * 100) >= 20
+                    and note.velocity < 0.8 * prev.velocity
+                    and np.all(np.abs(pitches[end:a] - note.pitch) < 1)):
+                # Una breve perdita di confidenza non implica un nuovo attacco.
+                falling = (envelope[a:z].max() <= envelope[end - 5:end].mean()
+                           and envelope[end:a + 1].min() >= 0.5 * envelope[a:z].max())
+                weak = note.velocity < 0.45 * prev.velocity and z - a > 10
+                if falling or (weak and not _new_pluck(x, a, note.pitch + tuning)):
+                    result[-1] = replace(prev, end=note.end)
+                    continue
+        # I minimi interni devono lasciare spazio per entrambe le finestre.
+        if z - a >= 24:
+            valleys, _ = find_peaks(-envelope[a:z], distance=12)
+            for valley in valleys:
+                if valley < 12 or z - a - valley < 12:
+                    continue
+                t = int(a + valley)
+                floor = max(0.002, envelope[t])
+                if (envelope[t + 4:t + 9].mean() < 1.35 * floor
+                        or np.any(np.abs(pitches[t - 8:t + 9] - note.pitch) > 0.6)
+                        or not _new_pluck(x, t, note.pitch + tuning)):
+                    continue
+                start = t / 100
+                level = energy[t:t + 12].max()
+                result.append(replace(note, end=start))
+                note = replace(note, start=start, velocity=int(np.clip(127 * np.sqrt(level), 1, 127)))
+        result.append(note)
+    return result
+
+
+def recover_gaps(notes: list[Note], energy, pitches, x, check: Check, tuning: float = 0.0) -> list[Note]:
+    """Recupera attacchi interni scartati per bassa probabilità di voicing."""
+    result = []
+    for i, note in enumerate(notes):
+        check()
+        if i:
+            left = notes[i - 1]
+            a, z = round(left.end * 100), round(note.start * 100)
+            if 16 <= z - a <= 45:
+                gap = energy[a:z]
+                level = gap.max()
+                # Una coda senza nuova risalita non è una nota.
+                if level > max(0.015, 1.5 * gap[0]):
+                    key, score = short_pitch(x[a * HOP:z * HOP], tuning)
+                    if (key and key not in (left.pitch, note.pitch)
+                            and np.mean(np.abs(pitches[a:z] - key) < 0.5) >= 0.65):
+                        start = a + int(np.argmax(gap >= 0.4 * level))
+                        velocity = int(np.clip(127 * np.sqrt(level), 1, 127))
+                        result.append(Note(key, start / 100, note.start, velocity, score))
+        result.append(note)
+    return result
+
+
+def _attack_frame(a, floor, key, energy, pitches):
+    """Cerca una risalita nei 160 ms precedenti senza attraversare una pausa."""
+    left = max(floor, a - 16, 2)
+    if left >= a:
+        return a
+    level = energy[left:a + 1].max()
+    # Scorri a ritroso per fermarti sull'ultimo attacco, non su un rumore
+    # percussivo che lo precede. Usa il primo superamento del 45% del picco.
+    for t in range(a, left - 1, -1):
+        if pitches[t] and abs(pitches[t] - key) > 2.5:
+            break
+        if energy[t] < 0.25 * level:
+            break
+        if (energy[t - 2:t].min() < 0.45 * level <= energy[t]
+                and energy[min(t + 3, a)] >= 0.65 * level):
+            return t - 1 if t > left and energy[t - 1] >= 0.45 * level else t
+    return a
+
+
+def refine_attacks(notes: list[Note], peaks, energy, pitches, check: Check) -> list[Note]:
+    """Riallinea l'attacco acustico quando la fondamentale si stabilizza in ritardo."""
+    result = []
+    attacks = {int(p) + delta for p in peaks for delta in range(-2, 4)}
+    for i, note in enumerate(notes):
+        check()
+        a, end = round(note.start * 100), round(note.end * 100)
+        floor = round(result[-1].end * 100) if result else 0
+        if result and floor == a:
+            prev = result[-1]
+            # In uno slide ogni semitono attraversato può sembrare un nuovo
+            # tasto. Conserva gli estremi stabili e i pizzicati intermedi.
+            direction = note.pitch - notes[i - 1].pitch
+            if (abs(direction) == 1 and a not in attacks and end - a <= 18
+                    and a >= 2 and end < len(pitches)):
+                contour = direction * (pitches[a - 2:end + 1] - note.pitch)
+                steps = np.diff(contour)
+                if (contour[0] < -0.5 and contour[-1] >= 0.4
+                        and steps.min() > -0.25 and steps.max() < 0.55
+                        and np.count_nonzero(np.abs(contour) < 0.25) < 7):
+                    result[-1] = replace(prev, end=note.end)
+                    continue
+            if (note.pitch == prev.pitch and end - a <= 8 and a >= 4
+                    and energy[a:end].max() < energy[a - 4:a].mean()
+                    and energy[end - 1] < 0.6 * energy[a]):
+                result[-1] = replace(prev, end=note.end)
+                continue
+            # Oscillazione attorno al confine di arrotondamento fra due tasti.
+            if (abs(note.pitch - prev.pitch) == 1 and end - a <= 20
+                    and prev.confidence < 0.3 and note.confidence < 0.4 and a not in attacks
+                    and np.median(np.abs(pitches[a:end] - prev.pitch)) < 0.72):
+                result[-1] = replace(prev, end=note.end)
+                continue
+        # Un breve scivolamento può avere un pitch iniziale provvisorio.
+        # Non assorbire legati stabili o un secondo pizzicato.
+        if (result and a - floor <= 5 and a not in attacks
+                and note.confidence >= 0.45 and end - a >= 18):
+            head = result[-1]
+            transition = slice(max(0, floor - 3), a + 3)
+            distance = abs(head.pitch - note.pitch)
+            slide = (distance == 2 and head.confidence < 0.5
+                     and np.any(np.abs(pitches[transition] - (head.pitch + note.pitch) / 2) < 0.4)
+                     and np.min(energy[transition]) > 0.45 * energy[a])
+            if ((slide or head.confidence < 0.22) and floor - round(head.start * 100) <= 20
+                    and distance <= 2 and energy[floor:a + 1].min() > 0.2 * energy[a]):
+                result.pop()
+                note = replace(note, start=head.start, velocity=max(note.velocity, head.velocity))
+                a = round(note.start * 100)
+                floor = round(result[-1].end * 100) if result else 0
+        onset = _attack_frame(a, floor, note.pitch, energy, pitches)
+        result.append(replace(note, start=onset / 100) if onset < a else note)
+    return result
 
 
 def clean_tails(notes: list[Note], peaks: np.ndarray, pitches=None, energy=None) -> list[Note]:
@@ -176,7 +374,11 @@ def clean_tails(notes: list[Note], peaks: np.ndarray, pitches=None, energy=None)
     kept = []
     for i, note in enumerate(stable):
         length = note.end - note.start
-        if length <= 0.115 and round(note.start * 100) not in attacks:
+        weak_tail = (i > 0 and energy is not None and length <= 0.14
+                     and note.start - stable[i - 1].end <= 0.035
+                     and note.velocity < 0.58 * stable[i - 1].velocity
+                     and stable[i - 1].end - stable[i - 1].start >= 0.4)
+        if (length <= 0.115 or weak_tail) and round(note.start * 100) not in attacks:
             prev = stable[i - 1] if i else None
             if prev and note.start - prev.end <= 0.035:
                 near = abs(note.pitch - prev.pitch) <= 2

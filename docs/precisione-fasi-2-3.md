@@ -65,3 +65,50 @@ In `ghepensai/notation/bass.py`, `clean_tails` può fondere una nota adiacente b
 ## Ordine consigliato per la verifica musicale
 
 Partire dai confini degli accordi e dal recupero della griglia. Sono difetti riproducibili anche senza addestrare modelli. Confrontare poi le correzioni sui medesimi estratti annotati, mantenendo distinti i risultati su traccia isolata e brano intero. Un minor numero di eventi, da solo, non dimostra un miglioramento.
+
+## Verifica su basso reale con parte scritta
+
+Per *Dock of the Bay* ho confrontato la TAB e il MusicXML originali con una lettura manuale del PDF fornito dal musicista. Ho espanso le ripetizioni, compresi due giri di coda, e allineato la prima battuta musicale a 1,18 s. Il confronto copre 68 battute complete, escludendo la ripresa in dissolvenza a 159 s. Il riferimento musicale è stato usato per valutare le modifiche. Il rilevatore usa solo l'audio.
+
+| Misura sulle stesse battute | Prima | Dopo |
+| --- | ---: | ---: |
+| Attacchi rilevati | 290 | 280 |
+| Altezza e posizione esatta nella battuta su 284 attacchi scritti | 177 | 239 |
+| Attacchi fuori estensione standard | 16 | 0 |
+| Pause di sedicesimo | 113 | 8 |
+
+La metrica confronta le coppie di indice temporale quantizzato nella battuta e altezza MIDI reale. Le continuazioni legate sono escluse. Le durate richiedono un controllo separato. Tutte le quattro battute introduttive corrispondono anche per le durate. Diverse differenze restano nelle chiuse di A, nei Mi della sezione B e nel ponte. Lo stem può contenere variazioni esecutive e perdite dovute alla separazione. Un singolo brano usato per la messa a punto non misura l'accuratezza su altri brani.
+
+La correzione di ottava richiede picchi armonici distinti e conferma della periodicità. L'inviluppo aiuta a recuperare gli attacchi che precedono la stabilizzazione dell'altezza. Nelle frasi prevalentemente in ottavi la quantizzazione delle durate riduce le pause spurie senza modificare i tempi MIDI. Il ricalcolo usa il mix per il ritmo quando disponibile. Le copie precedenti restano invariate.
+
+I test in `tests/test_bass_alignment.py` riproducono i casi limite senza dipendere dai file privati. Il benchmark sintetico con seme 64 mantiene 127 corrispondenze su 127.
+
+## Riattacchi, slide e registrazioni fuori intonazione
+
+La stima globale di intonazione usa la media circolare delle frazioni di semitono. Richiede almeno tre altezze ben rappresentate, tre secondi di frame affidabili e stime concordi nelle due metà dei frame selezionati. Vicino al mezzo semitono la direzione della correzione è ambigua e la stima viene scartata. L'audio resta invariato.
+
+Il controllo dei riattacchi confronta volume e fasi relative delle armoniche ai lati di un minimo di energia. Una variazione di volume da sola non basta a spezzare la nota. Durante uno slide si controlla se il pitch attraversa senza stabilizzarsi una posizione intermedia. Le battute ripetute con gli stessi intervalli, anche se trasposte, contribuiscono a scegliere la durata scritta in caso di arrotondamento incerto. Non aggiungono attacchi. Le durate del MIDI restano quelle rilevate.
+
+### Prove riproducibili
+
+Usare `python -m ghepensai.notation.benchmark pyin --articulations --seed 10` e ripetere con `--seed 220`. Ogni esecuzione genera 32 frasi di 20 note variando altezze, spaziatura, fase, dinamica, scarto di intonazione e sovrapposizione delle code. Il secondo gruppo è stato valutato a modifiche concluse. Le corrispondenze richiedono altezza corretta e attacco entro 50 ms, con abbinamento uno a uno.
+
+| Gruppo | Corrispondenze prima | Dopo | F1 prima | Dopo |
+| --- | ---: | ---: | ---: | ---: |
+| Seme 10, 640 note | 498 | 597 | 85,5% | 94,8% |
+| Seme 220, 640 note | 533 | 597 | 88,8% | 95,0% |
+| Corpus sintetico iniziale, 127 note | 127 | 127 | 100% | 100% |
+
+Nel secondo gruppo, sui soli riattacchi morbidi le corrispondenze passano da 213 a 277 su 320. Il resto delle note rimane a 320 su 320. Il controllo su quattro ulteriori stem reali locali ha consentito di osservare differenze di segmentazione e intonazione. Senza annotazioni indipendenti non si può attribuire loro un punteggio di accuratezza.
+
+### Confronto con il manoscritto
+
+Stesse 68 battute e stessa griglia del confronto precedente. Qui la verifica più severa richiede anche la durata totale esatta, sommando le continuazioni legate. La sezione B comprende le battute 13–20, 29–36 e 53–60. Il ponte comprende le battute 37–44.
+
+| Passaggio | Attacchi rilevati prima → dopo | Altezza e attacco prima → dopo | Anche durata prima → dopo |
+| --- | ---: | ---: | ---: |
+| B, 81 attacchi scritti | 72 → 69 | 69 → 69 | 47 → 54 |
+| Ponte, 29 attacchi scritti | 30 → 29 | 19 → 20 | 14 → 14 |
+| Totale, 284 attacchi scritti | 280 → 275 | 239 → 240 | 191 → 202 |
+
+Nella B i 12 Mi ripetuti senza un riattacco distinguibile nella registrazione rimangono assenti. Nel ponte, la discesa continua in battuta 44 ora mantiene il Re iniziale. Rimangono differenze rispetto alla parte scritta, fra cui la salita delle battute 38 e 40, dove lo stem e il mix contengono Mi e Fa al posto di Re e Mi. Il programma non usa il manoscritto né l'identità del brano.

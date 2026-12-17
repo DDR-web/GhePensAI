@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "0.6.5b0"
+version = "0.6.6b0"
 description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = { text = "MIT" }
@@ -36,6 +36,7 @@ dependencies = [
     "beat-this>=1.0.0",
     "librosa>=0.10.1",
     "numpy>=1.24.0",
+    "PyGuitarPro==0.11",  # LGPL-3.0-only
     "scipy>=1.11.0",
     "einops>=0.7.0",
 
