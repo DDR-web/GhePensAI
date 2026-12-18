@@ -11,8 +11,6 @@ import {
   Guitar,
   Headphones,
   LockKeyhole,
-  Mic,
-  Piano,
   Play,
   Trash2,
   Upload,
@@ -25,10 +23,8 @@ import { ModelNotice } from './ModelNotice';
 
 const instruments = [
   ['Basso', Guitar],
-  ['Chitarra', Guitar],
   ['Batteria', Drum],
-  ['Piano / Tastiere', Piano],
-  ['Voce', Mic],
+  ['Chitarra', Guitar],
 ] as const;
 const sources = [
   ['mix', 'Brano intero'],
@@ -897,7 +893,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
         <aside className="min-w-0 space-y-4 border-r border-zinc-800 bg-[#171717] p-4 md:w-80 md:shrink-0 md:overflow-y-auto lg:w-96">
           <h2 className="text-2xl font-black">Spartiti &amp; Tab</h2>
           <p className="mt-1 text-sm text-zinc-400">Basso · Spartito, tablatura e MIDI</p>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {instruments.map(([name, Icon], i) => (
               <button
                 key={name}
@@ -905,15 +901,17 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                 aria-pressed={i === 0}
                 onClick={() => document.getElementById('score-input')?.focus()}
                 className={
-                  'flex items-center gap-2 rounded-xl border px-2 py-2 text-left text-xs font-semibold ' +
+                  'flex flex-col items-center gap-1 rounded-xl border py-2 text-xs font-semibold ' +
                   (i === 0
                     ? 'border-[#FFD300] bg-[#FFD300]/10 text-[#FFD300]'
                     : 'cursor-not-allowed border-zinc-800 bg-[#191919] text-zinc-500')
                 }
               >
-                <Icon size={16} />
-                <span className="flex-1">{name}</span>
-                {i === 0 ? <Check size={16} /> : <LockKeyhole size={14} aria-label="Prossimamente" />}
+                <span className="flex items-center gap-1.5">
+                  <Icon size={18} />
+                  {i === 0 ? <Check size={14} /> : <LockKeyhole size={12} aria-label="Prossimamente" />}
+                </span>
+                {name}
               </button>
             ))}
           </div>
