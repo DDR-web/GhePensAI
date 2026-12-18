@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "ghepensai"
 version = "0.6.6b0"
 description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
-license = { text = "MIT" }
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.10"
 authors = [{ name = "GhePensAI Team" }]
 keywords = ["music", "chord-detection", "speech-to-text", "MIR", "qwen3-asr", "roformer", "btc", "fastapi"]

@@ -9,7 +9,7 @@
 Un'applicazione studio costruita con **Python**, **FastAPI** e **React + TypeScript** per **Linux**, **Windows** e **macOS** — zero cloud, zero API key, piena accelerazione **AMD ROCm**, **NVIDIA CUDA**, **Apple Silicon MPS** e **CPU**.
 
 [![Pre-Release](https://img.shields.io/github/v/release/DDR-web/GhePensAI?include_prereleases&color=FFD300&style=flat-square)](https://github.com/DDR-web/GhePensAI/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
+[![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-10B981?style=flat-square)](LICENSE)
 [![Stack: FastAPI + React](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura)
 [![100% Local AI](https://img.shields.io/badge/100%25%20Local-ROCm%20%7C%20CUDA%20%7C%20MPS%20%7C%20CPU-3B82F6?style=flat-square)](#installazione-rapida)
 
@@ -194,4 +194,10 @@ GhePensAI/
 
 ## Licenza
 
-Distribuito sotto licenza **MIT**. Vedi [`LICENSE`](LICENSE) per i dettagli.
+Copyright (c) 2026 GhePensAI Contributors
+
+Dalla conversione, GhePensAI è distribuito sotto la **GNU Affero General Public License, versione 3 o successiva** (`AGPL-3.0-or-later`). Le release precedenti, fino a `v0.6.6-beta` compresa, restano distribuite sotto la licenza originaria MIT.
+
+Chi modifica GhePensAI e lo offre come servizio di rete deve offrire in modo ben visibile a tutti gli utenti che vi interagiscono da remoto la possibilità di scaricare gratuitamente il sorgente corrispondente alla versione modificata (sezione 13 della [GNU AGPLv3](LICENSE)).
+
+Per le licenze delle dipendenze consulta gli [avvisi di terze parti](THIRD_PARTY_NOTICES.md).
