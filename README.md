@@ -51,6 +51,31 @@ Fai clic su una nota per riascoltare il passaggio, avanza di una battuta o cambi
 
 > Le demo mostrano trascrizioni automatiche di *Borgo della Musica*. Prima di stampare, riascolta i passaggi in cui più strumenti si sovrappongono e verifica parole, accordi e note.
 
+## Requisiti di sistema
+
+Scegli **PORTABLE** se lavori senza scheda video dedicata. Con una GPU compatibile, **STUDIO** usa modelli di separazione più impegnativi.
+
+| | 🟢 Minimi — Modalità PORTABLE | 🟡 Consigliati — Modalità STUDIO |
+| --- | --- | --- |
+| Sistema operativo testato | Zorin OS 18.2, Linux a 64 bit | Zorin OS 18.2, Linux a 64 bit |
+| Processore di riferimento | AMD Ryzen 5 7600, 6 core e 12 thread | AMD Ryzen 5 7600, 6 core e 12 thread |
+| RAM di sistema | 16 GB | 32 GB |
+| Scheda video | Nessuna GPU dedicata richiesta | AMD Radeon RX 7800 XT |
+| Memoria video | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
+| Spazio su SSD per i modelli principali | 1,85 GB | 3,43 GB |
+| Sala Prove Mini-Mixer | Circa 2 min 45 s | Circa 1 min 12 s |
+| Canzoniere AI | Circa 4 min | Circa 2 min 17 s |
+| Basso da brano intero | Circa 3 min 42 s | Circa 1 min 20 s |
+| **Tempo complessivo** | **10–11 min** | **4–5 min** |
+
+> **Prova su *Borgo della Musica* (5 min 47 s).** I tempi complessivi includono due separazioni a 6 tracce indipendenti (Mixer e Basso da brano intero).
+>
+> **Riutilizzando la traccia di basso dal Mixer**, Mixer e Canzoniere insieme richiedono circa **3 min 30 s in STUDIO** e **6 min 45 s in PORTABLE**. Per ottenere anche lo spartito, la stima sale rispettivamente a **3 min 45 s** e **8 min 15 s**. Abbiamo sommato ai tempi dei primi due passi una prova separata di trascrizione sulla stessa traccia di basso salvata dal Mixer STUDIO (16 s su GPU e CPU, 92 s su sola CPU).
+>
+> I test PORTABLE sono stati eseguiti su CPU con 32 GB di RAM fisica, anche limitando il processo a 16 GiB senza swap. In STUDIO abbiamo usato una RX 7800 XT da 16 GB e ripetuto la prova limitando al 50% la memoria video gestita da PyTorch. Gli 8 GB sono quindi una simulazione sulla stessa scheda. Le configurazioni sono riferimenti pratici. Il processore minimo necessario resta da determinare.
+>
+> I tempi si riferiscono a Linux con modelli già scaricati. Su Windows e macOS le prestazioni possono variare. Oltre ai modelli, prevedi spazio per l’installazione, le tracce separate e i progetti salvati.
+
 ## Avvio rapido
 
 Servono Git, **Python 3.10 o successivo** e **FFmpeg** disponibile nel `PATH`. L’interfaccia è già compilata. Node.js serve solo per lo sviluppo del frontend.
