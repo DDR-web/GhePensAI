@@ -122,6 +122,7 @@ class MixerToSongbookRequest(BaseModel):
     custom_lyrics: Optional[str] = None
     use_lrclib: bool = False
     asr_engine: Optional[str] = None
+    neural_beats: bool = True
     mixer_state: Optional[MixerState] = None
 
 
@@ -494,13 +495,14 @@ def create_app(
         operation: Literal["mix", "bass", "session", "rhythm", "mixer", "songbook", "dereverb"],
         tier: Literal["auto", "studio", "portable"] = "auto",
         dereverb: bool = False,
-        asr: Literal["whisper", "qwen3"] = "whisper",
+        neural_beats: bool = True,
+        asr: Literal["whisper", "qwen3", "qwen3-0.6b", "qwen3-1.7b"] = "whisper",
     ) -> dict:
-        return _model_manager.plan(operation, tier, dereverb, asr)
+        return _model_manager.plan(operation, tier, dereverb, asr, neural_beats)
 
     @app.get("/api/models")
     def list_models() -> dict:
-        return {"models": _model_manager.list_models()}
+        return {"models": _model_manager.list_models(), "downloads": _job_manager.model_downloads()}
 
     @app.post("/api/models/{model_id}/download")
     def start_model_download(model_id: str) -> dict:
@@ -513,6 +515,8 @@ def create_app(
     @app.delete("/api/models/{model_id}")
     def delete_model(model_id: str) -> dict:
         try:
+            if any(job["model_id"] == model_id for job in _job_manager.model_downloads()):
+                raise HTTPException(409, "Modello in coda o in download")
             removed = _model_manager.delete_model(model_id)
             return {"model_id": model_id, "deleted": removed}
         except KeyError as exc:
@@ -532,6 +536,7 @@ def create_app(
         dialect_glossary: Optional[str] = Form(None),
         use_lrclib: bool = Form(False),
         asr_engine: Optional[str] = Form(None),
+        neural_beats: bool = Form(True),
     ) -> dict:
         filename = Path(file.filename or "audio.wav").name
         ext = Path(filename).suffix.lower()
@@ -568,6 +573,7 @@ def create_app(
             dialect_glossary=dialect_glossary,
             use_lrclib=use_lrclib,
             asr_engine=asr_engine,
+            neural_beats=neural_beats,
             project_id=project_id,
         )
         return {"job_id": job_id, "project_id": project_id}
@@ -1120,6 +1126,7 @@ def create_app(
             custom_lyrics=r.custom_lyrics,
             use_lrclib=r.use_lrclib,
             asr_engine=r.asr_engine,
+            neural_beats=r.neural_beats,
             project_id=project_id,
         )
         sess.linked_project_id = project_id

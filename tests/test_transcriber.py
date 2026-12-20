@@ -154,13 +154,15 @@ def simple_segments() -> tuple[list, SimpleNamespace]:
 
 class TestTranscriptConfig:
 
-    def test_default_device_is_cpu(self):
+    def test_default_device_matches_config(self):
+        from ghepensai import config
         cfg = TranscriptConfig()
-        assert cfg.device == "cpu"
+        assert cfg.device == config.WHISPER_DEVICE
 
-    def test_default_compute_type_is_int8(self):
+    def test_default_compute_type_matches_config(self):
+        from ghepensai import config
         cfg = TranscriptConfig()
-        assert cfg.compute_type == "int8"
+        assert cfg.compute_type == config.WHISPER_COMPUTE_TYPE
 
     def test_default_cpu_threads_matches_config(self):
         from ghepensai import config

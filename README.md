@@ -59,15 +59,20 @@ Scegli **PORTABLE** se lavori senza scheda video dedicata. Con una GPU compatibi
 | --- | --- | --- |
 | Sistema operativo testato | Zorin OS 18.2, Linux a 64 bit | Zorin OS 18.2, Linux a 64 bit |
 | Processore di riferimento | AMD Ryzen 5 7600, 6 core e 12 thread | AMD Ryzen 5 7600, 6 core e 12 thread |
+| Alternativa Intel (indicativa) | [Core i5-12400](https://www.intel.com/content/www/us/en/products/sku/134586/intel-core-i512400-processor-18m-cache-up-to-4-40-ghz/specifications.html) | [Core i5-13400](https://www.intel.com/content/www/us/en/products/sku/230495/intel-core-i513400-processor-20m-cache-up-to-4-60-ghz/specifications.html) |
 | RAM di sistema | 16 GB | 32 GB |
 | Scheda video | Nessuna GPU dedicata richiesta | AMD Radeon RX 7800 XT |
-| Memoria video | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
+| Alternativa NVIDIA (indicativa) | Facoltativa, ad esempio [GeForce RTX 3050](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/) da 6 GB | [GeForce RTX 4060 Ti](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-4060ti/) da 8 o 16 GB con CUDA |
+| [Apple Silicon](https://support.apple.com/en-us/111837) (indicativo) | M2, GPU integrata, 16 GB di memoria unificata | M2 Pro, GPU integrata con MPS, 32 GB di memoria unificata |
+| Memoria video dedicata (AMD/NVIDIA) | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
 | Spazio su SSD per i modelli principali | 1,85 GB | 3,43 GB |
 | Sala Prove Mini-Mixer | Circa 2 min 45 s | Circa 1 min 12 s |
 | Canzoniere AI | Circa 4 min | Circa 2 min 17 s |
 | Basso da brano intero | Circa 3 min 42 s | Circa 1 min 20 s |
 | **Tempo complessivo** | **10–11 min** | **4–5 min** |
 
+> Le alternative Intel, NVIDIA e Apple sono esempi non testati. I tempi della tabella si riferiscono alla configurazione AMD. Su Apple Silicon CPU e GPU condividono la memoria. Con MPS disponibile, Auto seleziona STUDIO anche su M2. Puoi scegliere PORTABLE nelle impostazioni per ridurre il consumo di memoria.
+>
 > **Prova su *Borgo della Musica* (5 min 47 s).** I tempi complessivi includono due separazioni a 6 tracce indipendenti (Mixer e Basso da brano intero).
 >
 > **Riutilizzando la traccia di basso dal Mixer**, Mixer e Canzoniere insieme richiedono circa **3 min 30 s in STUDIO** e **6 min 45 s in PORTABLE**. Per ottenere anche lo spartito, la stima sale rispettivamente a **3 min 45 s** e **8 min 15 s**. Abbiamo sommato ai tempi dei primi due passi una prova separata di trascrizione sulla stessa traccia di basso salvata dal Mixer STUDIO (16 s su GPU e CPU, 92 s su sola CPU).

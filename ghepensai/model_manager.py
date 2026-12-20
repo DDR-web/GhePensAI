@@ -7,12 +7,14 @@ di tutti i modelli AI locali (audio-separator & HuggingFace Hub).
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ghepensai import config
+from ghepensai.download_progress import MLX_TURBO
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +117,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         "whisper_turbo",
         "Whisper Large-v3-Turbo",
         "whisper",
-        "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        MLX_TURBO if config.WHISPER_DEVICE == "mlx" else "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
         "both",
         "Trascrizione del cantato · VAD incluso in faster-whisper",
         1545,
@@ -141,6 +143,23 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         phase_tag="phase2_3",
     ),
 }
+
+
+def _weight_files(snapshot: Path) -> list[str]:
+    """HF può distribuire i pesi in più parti elencate nell'indice."""
+    index = snapshot / "model.safetensors.index.json"
+    if not index.exists():
+        return ["model.safetensors"]
+    try:
+        weights = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    if not isinstance(weights, dict):
+        return []
+    for name in weights.values():
+        if not isinstance(name, str) or Path(name).name != name or not name.endswith(".safetensors"):
+            return []
+    return sorted(set(weights.values()))
 
 
 class ModelManager:
@@ -181,7 +200,7 @@ class ModelManager:
             return self._hf_repo_dirs(spec.source)[:1]
         return self._hf_repo_dirs(spec.source)
 
-    def plan(self, operation: str, tier: str, dereverb: bool, asr: str) -> dict:
+    def plan(self, operation: str, tier: str, dereverb: bool, asr: str = "whisper", neural_beats: bool = True) -> dict:
         from ghepensai.hardware import HardwareBackendManager
 
         profile = HardwareBackendManager.resolve_tier(tier).value
@@ -194,16 +213,14 @@ class ModelManager:
         if operation == "rhythm" and config.USE_BEAT_THIS:
             ids.append("beat_this")
         if operation == "songbook":
-            ids.extend(
-                [
-                    "mel_band_roformer_2stem" if studio else "mdx_fast_2stem",
-                    "beat_this",
-                    "btc_neural_170",
-                ]
-            )
-            if asr == "qwen3":
+            ids.append("mel_band_roformer_2stem" if studio else "mdx_fast_2stem")
+            if neural_beats and config.USE_BEAT_THIS:
+                ids.append("beat_this")
+            ids.append("btc_neural_170")
+            if asr in ("qwen3", "qwen3-1.7b", "qwen3-0.6b"):
+                large = studio if asr == "qwen3" else asr == "qwen3-1.7b"
                 ids.extend(
-                    ["qwen3_asr_1_7b" if studio else "qwen3_asr_0_6b", "qwen3_forced_aligner"]
+                    ["qwen3_asr_1_7b" if large else "qwen3_asr_0_6b", "qwen3_forced_aligner"]
                 )
             elif config.WHISPER_MODEL == "large-v3-turbo":
                 ids.append("whisper_turbo")
@@ -229,10 +246,11 @@ class ModelManager:
             return True
         for directory in self._snapshots(spec):
             for snapshot in (directory / "snapshots").glob("*"):
-                if not (snapshot / "config.json").is_file():
+                if not (snapshot / "config.json").is_file() or not (snapshot / "config.json").stat().st_size:
                     continue
                 if spec.provider == "whisper":
-                    required = ["model.bin", "tokenizer.json", "vocabulary.json"]
+                    required = (["weights.safetensors"] if spec.source == MLX_TURBO
+                                else ["model.bin", "tokenizer.json", "vocabulary.json"])
                 elif spec.id == "btc_neural_170":
                     required = [
                         "btc_model_large_voca.pt",
@@ -240,7 +258,10 @@ class ModelManager:
                         "btc_src/features.py",
                     ]
                 else:
-                    required = ["model.safetensors", "tokenizer_config.json"]
+                    weights = _weight_files(snapshot)
+                    if not weights:
+                        continue
+                    required = [*weights, "tokenizer_config.json"]
                 if all(
                     (snapshot / f).is_file() and (snapshot / f).stat().st_size for f in required
                 ):
@@ -295,7 +316,8 @@ class ModelManager:
             from ghepensai.download_progress import whisper_snapshot
 
             return Path(
-                whisper_snapshot("large-v3-turbo", str(self.models_dir.parent / "whisper"))
+                whisper_snapshot("large-v3-turbo", str(self.models_dir.parent / "whisper"),
+                                 mlx=spec.source == MLX_TURBO)
             )
         if spec.provider == "audio_separator":
             from ghepensai.download_progress import separator_class

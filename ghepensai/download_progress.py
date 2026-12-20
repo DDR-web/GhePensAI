@@ -109,7 +109,10 @@ def prepare_torch_checkpoint(url: str, filename: str, checksum: str | None = Non
     return target
 
 
-def whisper_snapshot(model: str, cache_dir: str) -> str:
+MLX_TURBO = "mlx-community/whisper-large-v3-turbo"
+
+
+def whisper_snapshot(model: str, cache_dir: str, *, mlx: bool = False) -> str:
     from faster_whisper.utils import _MODELS
 
     repo = _MODELS.get(model, model)
@@ -120,12 +123,17 @@ def whisper_snapshot(model: str, cache_dir: str) -> str:
         "tokenizer.json",
         "vocabulary.*",
     ]
+    required = ("config.json", "model.bin", "tokenizer.json")
+    if mlx:
+        repo = MLX_TURBO
+        patterns = ["config.json", "weights.safetensors"]
+        required = tuple(patterns)
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     try:
         cached = Path(snapshot_download(repo, cache_dir=cache_dir, local_files_only=True))
         if all(
-            (cached / name).is_file() for name in ("config.json", "model.bin", "tokenizer.json")
+            (cached / name).is_file() and (cached / name).stat().st_size for name in required
         ):
             return str(cached)
     except LocalEntryNotFoundError:

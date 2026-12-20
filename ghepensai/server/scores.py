@@ -8,6 +8,7 @@ import shutil
 import uuid
 from dataclasses import asdict
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -19,8 +20,49 @@ from ghepensai.separator.audio_io import SUPPORTED_FORMATS
 from ghepensai.server.jobs import PipelineJobManager
 
 
+def _focus_preview(mix_path: Path, stem_path: Path, target: Path, db: int = 6) -> None:
+    """Rinforza lo strumento già presente nel mix, senza alterare gli originali."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    # Mantieni il raddoppio esatto per le anteprime +6 dB già salvate.
+    extra = 1.0 if db == 6 else 10 ** (db / 20) - 1
+    with sf.SoundFile(mix_path) as mix, sf.SoundFile(stem_path) as stem:
+        rate = mix.samplerate
+
+        def blocks():
+            mix.seek(0)
+            # Blocchi di secondi interi: stessa origine temporale anche a rate diversi.
+            for second, audio in enumerate(mix.blocks(4 * rate, dtype="float32", always_2d=True)):
+                start = second * 4
+                pad = int(rate != stem.samplerate)
+                first = max(0, start - pad)
+                if first * stem.samplerate < len(stem):
+                    stem.seek(first * stem.samplerate)
+                    part = stem.read((4 + 2 * pad) * stem.samplerate, dtype="float32", always_2d=True)
+                    if pad:
+                        # Margine su entrambi i lati per il filtro di ricampionamento.
+                        part = resample_poly(part, rate, stem.samplerate, axis=0)
+                    offset = (start - first) * rate
+                    part = part[offset:offset + len(audio)]
+                    if part.shape[1] != mix.channels:
+                        part = part.mean(axis=1, keepdims=True)
+                    audio[:len(part)] += part * extra
+                yield audio
+
+        # Un solo guadagno per tutto il brano evita salti di livello tra blocchi.
+        peak = max((float(np.max(np.abs(block))) for block in blocks()), default=0)
+        ceiling = 10 ** (-0.5 / 20)
+        gain = ceiling / max(ceiling, peak)
+        with sf.SoundFile(target, "w", rate, mix.channels, subtype="PCM_16") as out:
+            for block in blocks():
+                out.write(block * gain)
+
+
 def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
     root = jobs.store.projects_dir / "_scores"
+    preview_lock = Lock()
 
     def folder(score_id: str) -> Path:
         if (
@@ -92,10 +134,24 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
         )
 
     @app.get("/api/scores/{score_id}/mix")
-    def mix(score_id: str):
+    def mix(score_id: str, focus: bool = False, db: int = 6):
         path = folder(score_id) / "mix.wav"
         if not path.is_file():
             raise HTTPException(404, "Brano intero non disponibile")
+        if focus:
+            if db not in (3, 6, 9, 12):
+                raise HTTPException(422, "Focus disponibile a +3, +6, +9 o +12 dB")
+            preview = path.with_name("focus-bass.wav" if db == 6 else f"focus-bass-{db}.wav")
+            # Le richieste Range del player condividono la stessa anteprima completa.
+            with preview_lock:
+                if not preview.is_file():
+                    temp = path.with_name(f".focus-{uuid.uuid4().hex}.wav")
+                    try:
+                        _focus_preview(path, path.with_name("bass.wav"), temp, db)
+                        temp.replace(preview)
+                    finally:
+                        temp.unlink(missing_ok=True)
+            path = preview
         return FileResponse(path, media_type="audio/wav")
 
     @app.get("/api/scores/{score_id}/audio")

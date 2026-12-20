@@ -1,5 +1,6 @@
 import type {
   AsrEngine,
+  PerformanceTier,
   BassScore,
   ScoreSummary,
   JobStatus,
@@ -33,6 +34,23 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await resp.json()) as T;
 }
 
+function upload<T>(url: string, body: FormData, progress: (n: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const req = new XMLHttpRequest();
+    req.open('POST', url);
+    req.responseType = 'json';
+    req.upload.onprogress = (e) => {
+      if (e.lengthComputable) progress(Math.round((e.loaded * 100) / e.total));
+    };
+    req.onerror = () => reject(Error('Connessione al server locale interrotta.'));
+    req.onload = () =>
+      req.status >= 200 && req.status < 300 && req.response
+        ? resolve(req.response)
+        : reject(Error(req.response?.detail || 'Caricamento non riuscito.'));
+    req.send(body);
+  });
+}
+
 export const api = {
   getSystemInfo(): Promise<SystemInfo> {
     return apiJson<SystemInfo>('/api/system/info');
@@ -46,25 +64,25 @@ export const api = {
     return apiJson<UpdateApplyResult>('/api/system/update-apply', { method: 'POST' });
   },
 
-  modelPlan(operation: string, tier: string, dereverb: boolean, asr: string) {
-    const query = new URLSearchParams({ operation, tier, dereverb: String(dereverb), asr });
-    return apiJson<{models: ModelItem[]}>(`/api/models/plan?${query}`);
+  modelPlan(operation: string, tier: string, dereverb: boolean, asr: string, neural=true) {
+    const query = new URLSearchParams({ operation, tier, dereverb: String(dereverb), asr, neural_beats:String(neural) });
+    return apiJson<{ models: ModelItem[] }>(`/api/models/plan?${query}`);
   },
 
-  transcribeBass(body: FormData) {
-    return apiJson<{ job_id: string; score_id: string }>('/api/scores/transcribe', {method: 'POST', body});
+  transcribeBass(body: FormData, progress: (n: number) => void) {
+    return upload<{ job_id: string; score_id: string }>('/api/scores/transcribe', body, progress);
   },
   listScores() {
-    return apiJson<{scores: ScoreSummary[]}>('/api/scores');
+    return apiJson<{ scores: ScoreSummary[] }>('/api/scores');
   },
   getScore(id: string) {
     return apiJson<BassScore>(`/api/scores/${encodeURIComponent(id)}`);
   },
   deleteScore(id: string) {
-    return apiJson(`/api/scores/${encodeURIComponent(id)}`, {method: 'DELETE'});
+    return apiJson(`/api/scores/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  listModels(): Promise<{ models: ModelItem[] }> {
+  listModels(): Promise<{ models: ModelItem[]; downloads?: JobStatus[] }> {
     return apiJson<{ models: ModelItem[] }>('/api/models');
   },
 
@@ -90,6 +108,7 @@ export const api = {
 
   async analyzeAudio(params: {
     file: File;
+    progress: (n: number) => void;
     title?: string;
     language?: string;
     tier?: string;
@@ -99,6 +118,7 @@ export const api = {
     dialectGlossary?: string;
     useLrclib: boolean;
     asrEngine?: AsrEngine;
+    neuralBeats:boolean;
   }): Promise<{ job_id: string; project_id: string }> {
     const fd = new FormData();
     fd.append('file', params.file);
@@ -110,9 +130,10 @@ export const api = {
     if (params.customLyrics?.trim()) fd.append('custom_lyrics', params.customLyrics.trim());
     if (params.dialectGlossary?.trim()) fd.append('dialect_glossary', params.dialectGlossary.trim());
     fd.append('use_lrclib', String(params.useLrclib));
+    fd.append('neural_beats', String(params.neuralBeats));
     if (params.asrEngine) fd.append('asr_engine', params.asrEngine);
 
-    return apiJson('/api/projects/analyze', { method: 'POST', body: fd });
+    return upload('/api/projects/analyze', fd, params.progress);
   },
 
   getJobStatus(jobId: string): Promise<JobStatus> {
@@ -132,7 +153,7 @@ export const api = {
       new_label?: string;
       new_char_position?: number;
       delete?: boolean;
-    }
+    },
   ): Promise<SongProject> {
     return apiJson<SongProject>(`/api/projects/${encodeURIComponent(projectId)}/chord`, {
       method: 'PATCH',
@@ -164,7 +185,7 @@ export const api = {
   getExportUrl(
     projectId: string,
     fmt: 'pdf' | 'md' | 'cho',
-    opts: { notation: NotationMode; semitones: number; vocabMode: VocabMode }
+    opts: { notation: NotationMode; semitones: number; vocabMode: VocabMode },
   ): string {
     const q = new URLSearchParams({
       notation: opts.notation,
@@ -219,6 +240,7 @@ export const api = {
 
   async separateMixerAudio(params: {
     file: File;
+    progress: (n: number) => void;
     title?: string;
     tier?: string;
     autoDereverb: boolean;
@@ -230,17 +252,17 @@ export const api = {
     if (params.tier) fd.append('tier', params.tier);
     fd.append('auto_dereverb', String(params.autoDereverb));
     if (params.preset) fd.append('preset', params.preset);
-    return apiJson('/api/mixer/separate', { method: 'POST', body: fd });
+    return upload('/api/mixer/separate', fd, params.progress);
   },
 
   openProjectInMixer(
     projectId: string,
     autoDereverb = false,
-    tier?: string
+    tier?: string,
   ): Promise<{ job_id: string; session_id: string }> {
     return apiJson(
-      `/api/mixer/from-project/${encodeURIComponent(projectId)}?auto_dereverb=${autoDereverb}${tier ? `&tier=${tier}` : ""}`,
-      { method: 'POST' }
+      `/api/mixer/from-project/${encodeURIComponent(projectId)}?auto_dereverb=${autoDereverb}${tier ? `&tier=${tier}` : ''}`,
+      { method: 'POST' },
     );
   },
 
@@ -255,7 +277,7 @@ export const api = {
   triggerMixerDereverb(
     sessionId: string,
     stems?: string[],
-    tier?: string
+    tier?: string,
   ): Promise<{ job_id: string; session_id: string }> {
     return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/dereverb`, {
       method: 'POST',
@@ -271,7 +293,7 @@ export const api = {
 
   renderMixerPreview(
     sessionId: string,
-    state: MixerState
+    state: MixerState,
   ): Promise<{
     preview_url: string;
     duration_seconds: number;
@@ -294,7 +316,7 @@ export const api = {
       target_stem?: string;
       apply_dsp?: boolean;
       mixer_state?: MixerState;
-    }
+    },
   ): Promise<Blob> {
     const resp = await fetch(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/export`, {
       method: 'POST',
@@ -319,8 +341,12 @@ export const api = {
     payload: {
       title?: string;
       language?: string;
+      tier?: PerformanceTier;
+      asr_engine?: AsrEngine;
+      neural_beats?: boolean;
+      snap_tolerance_ms?:number;
       mixer_state?: MixerState;
-    }
+    },
   ): Promise<{ job_id: string; project_id: string; session_id: string }> {
     return apiJson(`/api/mixer/sessions/${encodeURIComponent(sessionId)}/send-to-songbook`, {
       method: 'POST',

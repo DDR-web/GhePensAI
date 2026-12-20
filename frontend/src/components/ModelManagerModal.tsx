@@ -1,111 +1,139 @@
 import { Info } from './Info';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Cpu, Download, HardDrive, Loader2, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { DownloadProgress } from './JobProgress';
 import type { ModelItem, JobStatus } from '../types';
 
 interface ModelManagerModalProps {
+  advanced: boolean;
   open: boolean;
   onClose: () => void;
 }
 
-export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, open }) => {
+export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, open, advanced }) => {
   const [models, setModels] = useState<ModelItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [transfer, setTransfer] = useState<JobStatus['download']>();
-  const [statusMsg, setStatusMsg] = useState<string>('');
-
-  const refresh = async () => {
+  const [queue, setQueue] = useState<{ job_id: string; model_id: string }[]>([]);
+  const [pending, setPending] = useState<string[]>([]);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const revision = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++revision.current;
     try {
-      const res = await api.listModels();
-      setModels(res.models);
-      window.dispatchEvent(new Event("models-changed"));
+      const data = await api.listModels();
+      if (version !== revision.current) return;
+      setModels(data.models);
+      if (data.downloads)
+        setQueue(
+          data.downloads.flatMap((j) => (j.model_id ? [{ model_id: j.model_id, job_id: j.job_id }] : [])),
+        );
+      setStatusMsg('');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : "Errore verifica cache");
+      setStatusMsg(err instanceof Error ? err.message : 'Errore verifica cache');
     } finally {
       setLoading(false);
     }
-  };
-
+  }, []);
   useEffect(() => {
-    if (open) refresh();
-  }, [open]);
-
-  const handleDownload = async (modelId: string) => {
+    if (open) void refresh();
+  }, [open, refresh]);
+  const finish = useCallback(
+    (job: JobStatus) => {
+      setQueue((q) => q.filter((x) => x.job_id !== job.job_id));
+      if (job.model_id && job.status === 'failed')
+        setErrors((prev) => ({ ...prev, [job.model_id!]: job.error || job.message }));
+      window.dispatchEvent(new Event('models-changed'));
+      void refresh();
+    },
+    [refresh],
+  );
+  const handleDownload = async (id: string) => {
+    setPending((list) => [...list, id]);
+    setErrors((prev) => ({ ...prev, [id]: '' }));
     try {
-      setDownloadingId(modelId);
-      setTransfer(null);
-      setStatusMsg('Avvio download in background...');
-      const { job_id } = await api.downloadModel(modelId);
-
-      const poll = async () => {
-        const st = await api.getJobStatus(job_id).catch(err => {
-          setDownloadingId(null);
-          setStatusMsg(err.message);
-          return null;
-        });
-        if (!st) return;
-        setStatusMsg(st.message);
-        setTransfer(st.download);
-        if (st.status === 'completed') {
-          setDownloadingId(null);
-          await refresh();
-        } else if (st.status === 'failed' || st.status === 'cancelled') {
-          setDownloadingId(null);
-          setStatusMsg(`Errore: ${st.error || st.message}`);
-        } else {
-          setTimeout(poll, 1200);
-        }
-      };
-      setTimeout(poll, 800);
+      const item = await api.downloadModel(id);
+      revision.current++;
+      setQueue((q) => (q.some((x) => x.job_id === item.job_id) ? q : [...q, item]));
     } catch (err) {
-      setDownloadingId(null);
-      setStatusMsg(err instanceof Error ? err.message : 'Errore download');
+      setStatusMsg(String(err));
+    } finally {
+      setPending((list) => list.filter((x) => x !== id));
     }
   };
-
-  const handleDelete = async (modelId: string) => {
-    if (!window.confirm('Rimuovere il modello dalla cache? Può essere condiviso tra più funzioni o applicazioni.')) return;
-    await api.deleteModel(modelId);
-    await refresh();
+  const cancel = async (jobId: string) => {
+    try {
+      await api.cancelJob(jobId);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(String(err));
+    }
+  };
+  const handleDelete = async (id: string) => {
+    if (
+      !window.confirm(
+        'Rimuovere il modello dalla cache? Può essere condiviso tra più funzioni o applicazioni.',
+      )
+    )
+      return;
+    try {
+      await api.deleteModel(id);
+      await refresh();
+      window.dispatchEvent(new Event('models-changed'));
+    } catch (err) {
+      setStatusMsg(String(err));
+    }
   };
 
   const totalDiskMb = models.reduce((acc, m) => acc + (m.disk_mb || 0), 0);
 
-  if (!open) return null;
+  const current = queue[0];
+  const monitor = current && (
+    <Transfer
+      key={current.job_id}
+      id={current.job_id}
+      label={models.find((m) => m.id === current.model_id)?.display_name || current.model_id}
+      count={queue.length}
+      finish={finish}
+    />
+  );
+  if (!open) return <div hidden>{monitor}</div>;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 " onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="model-manager-heading"
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-zinc-700 bg-[#1A1A1A] text-zinc-100 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-zinc-700 bg-surface text-zinc-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <HardDrive className="h-5 w-5 text-[#FFD300]" />
+            <HardDrive className="h-5 w-5 text-brand" />
             <div>
-              <h2 id="model-manager-heading" className="text-lg font-bold">Gestore Modelli AI Locali <Info topic="models" /></h2>
+              <h2 id="model-manager-heading" className="text-lg font-bold">
+                Gestore Modelli AI Locali <Info topic="models" />
+              </h2>
               <p className="text-xs text-zinc-400">
-                Spazio occupato in cache: <strong className="text-zinc-200">{totalDiskMb.toFixed(0)} MB</strong> · I modelli già presenti sul computer funzionano anche senza Internet.
+                Spazio occupato in cache:{' '}
+                <strong className="text-zinc-200">{totalDiskMb.toFixed(0)} MB</strong> · I modelli già
+                presenti sul computer funzionano anche senza Internet.
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white">
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
 
+        {monitor}
         {statusMsg && (
-          <div className="border-b border-zinc-800 bg-[#141414] px-6 py-2 text-xs text-[#FFD300]">
+          <div className="border-b border-zinc-800 bg-surface px-6 py-2 text-xs text-brand">
             {statusMsg}
-            {downloadingId && <div className="mt-2"><DownloadProgress transfer={transfer} /></div>}
           </div>
         )}
 
@@ -116,38 +144,74 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, o
             </div>
           ) : (
             <div className="space-y-3">
-              <p className="px-1 text-xs text-zinc-400">Per trascrivere un basso isolato senza scaricare modelli, disattiva Beat This! nello Step 3. pYIN rileva le note e librosa stima il ritmo.</p>
+              <p className="px-1 text-xs text-zinc-400">
+                I download proseguono in ordine anche se chiudi questa finestra. Premi la × per rimuovere un
+                modello in attesa.
+              </p>
               {models.map((m) => {
-                const isBusy = downloadingId === m.id;
+                const pos = queue.findIndex((j) => j.model_id === m.id);
+                // Una coda già avviata resta annullabile anche se si esce dalla modalità avanzata.
+                if (!advanced && m.id.startsWith('qwen3_') && pos < 0 && !pending.includes(m.id)) return null;
+                const isBusy = pending.includes(m.id) || pos === 0;
                 return (
                   <div
                     key={m.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#141414] p-3.5"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-surface p-3.5"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-white">{m.display_name}</span>
-                        <Info topic={m.id === 'beat_this' ? 'beat'
-                          : m.id === 'dereverb_roformer' ? 'dry'
-                          : m.id === 'qwen3_forced_aligner' ? 'alignment'
-                          : m.id.includes('6stem') || m.id === 'htdemucs_6s' ? 'mixer'
-                          : m.id.includes('2stem') ? 'stems'
-                          : m.id.startsWith('btc') ? 'chords' : 'asr'} />
+                        <Info
+                          topic={
+                            m.id === 'beat_this'
+                              ? 'beat'
+                              : m.id === 'dereverb_roformer'
+                                ? 'dry'
+                                : m.id === 'qwen3_forced_aligner'
+                                  ? 'alignment'
+                                  : m.id.includes('6stem') || m.id === 'htdemucs_6s'
+                                    ? 'separation'
+                                    : m.id.includes('2stem') || m.id.includes('kim')
+                                      ? 'stems'
+                                      : m.id.startsWith('btc')
+                                        ? 'chords'
+                                        : 'asr'
+                          }
+                        />
                         <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-300">
                           {m.tier === 'both' ? 'Studio + Portatile' : m.tier}
                         </span>
                         <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
-                            {m.id === 'beat_this' ? 'Canzoniere · Spartiti' : m.id === 'dereverb_roformer' ? 'Mixer' : m.phase_tag === 'phase1' ? 'Canzoniere' : 'Mixer · Spartiti'}
+                          {m.id === 'beat_this'
+                            ? 'Canzoniere · Spartiti'
+                            : m.id === 'dereverb_roformer'
+                              ? 'Mixer'
+                              : m.phase_tag === 'phase1'
+                                ? 'Canzoniere'
+                                : 'Mixer · Spartiti'}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-zinc-400">{m.role}</p>
+                      {errors[m.id] && !m.downloaded && (
+                        <p role="alert" className="text-xs text-red-300">
+                          {errors[m.id]}
+                        </p>
+                      )}
                       <p className="mt-0.5 font-mono text-[10px] text-zinc-500">
                         {m.source} · ~{m.size_mb_approx} MB
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {m.downloaded ? (
+                      {pos > 0 ? (
+                        <button
+                          className="queued-model"
+                          onClick={() => cancel(queue[pos].job_id)}
+                          title="Rimuovi dalla coda"
+                        >
+                          In coda · {pos} <X size={14} />
+                        </button>
+                      ) : m.downloaded && !isBusy ? (
                         <>
                           <span className="flex items-center gap-1 rounded-lg bg-emerald-950/60 px-2.5 py-1 text-xs font-semibold text-emerald-400">
                             <CheckCircle2 className="h-3.5 w-3.5" /> Pronto ({m.disk_mb.toFixed(0)} MB)
@@ -162,16 +226,16 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, o
                         </>
                       ) : (
                         <button
-                          disabled={downloadingId !== null}
+                          disabled={isBusy}
                           onClick={() => handleDownload(m.id)}
-                          className="flex items-center gap-1.5 rounded-lg bg-[#FFD300] px-3 py-1.5 text-xs font-bold text-black hover:bg-[#FFE344] disabled:opacity-50"
+                          className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-black hover:bg-highlight disabled:opacity-50"
                         >
                           {isBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <Download className="h-3.5 w-3.5" />
                           )}
-                          {isBusy ? 'Download...' : 'Scarica'}
+                          {isBusy ? 'In corso' : queue.length ? 'Accoda' : 'Scarica'}
                         </button>
                       )}
                     </div>
@@ -184,8 +248,8 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, o
 
         <div className="flex items-center justify-between border-t border-zinc-800 px-6 py-3 text-xs text-zinc-400">
           <span className="flex items-center gap-1.5">
-            <Cpu className="h-3.5 w-3.5 text-[#FFD300]" />
-            I modelli vengono scaricati automaticamente anche alla prima analisi se mancanti.
+            <Cpu className="h-3.5 w-3.5 text-brand" />I modelli vengono scaricati automaticamente anche alla
+            prima analisi se mancanti.
           </span>
           <button
             onClick={onClose}
@@ -198,3 +262,55 @@ export const ModelManagerModal: React.FC<ModelManagerModalProps> = ({ onClose, o
     </div>
   );
 };
+
+// Solo questa sezione si aggiorna a ogni campione, senza ridisegnare l’inventario.
+function Transfer({
+  id,
+  label,
+  count,
+  finish,
+}: {
+  id: string;
+  label: string;
+  count: number;
+  finish: (job: JobStatus) => void;
+}) {
+  const [job, setJob] = useState<JobStatus>();
+  const [retry, setRetry] = useState(false);
+  useEffect(() => {
+    let live = true,
+      timer = 0;
+    async function poll() {
+      try {
+        const next = await api.getJobStatus(id);
+        if (!live) return;
+        if (['completed', 'failed', 'cancelled'].includes(next.status)) {
+          finish(next);
+          return;
+        }
+        setRetry(false);
+        setJob(next);
+        timer = window.setTimeout(poll, 450);
+      } catch {
+        if (live) {
+          setRetry(true);
+          timer = window.setTimeout(poll, 1800);
+        }
+      }
+    }
+    void poll();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [id, finish]);
+  return (
+    <section className="transfer">
+      <div className="flex items-center justify-between gap-2">
+        <strong className="truncate">{retry ? 'Riconnessione…' : label}</strong>
+        <span>{count - 1} in coda</span>
+      </div>
+      <DownloadProgress transfer={job?.download} />
+    </section>
+  );
+}

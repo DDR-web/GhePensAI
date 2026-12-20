@@ -71,12 +71,12 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-zinc-700 bg-[#1A1A1A] text-zinc-100 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-zinc-700 bg-surface text-zinc-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-5 w-5 text-[#FFD300]" />
+            <BookOpen className="h-5 w-5 text-brand" />
             <div>
               <h2 className="text-lg font-bold">Compilatore Setlist PDF <Info topic="setlist" /></h2>
               <p className="text-xs text-zinc-400">
@@ -95,7 +95,7 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-lg border border-zinc-700 bg-[#111] px-3 py-1.5 text-sm text-white focus:border-[#FFD300] focus:outline-none"
+              className="w-full rounded-lg border border-zinc-700 bg-canvas px-3 py-1.5 text-sm text-white focus:border-brand focus:outline-none"
             />
           </div>
           <div>
@@ -104,7 +104,7 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
               value={artist}
               onChange={(e) => setArtist(e.target.value)}
               placeholder="Es. La Nostra Band"
-              className="w-full rounded-lg border border-zinc-700 bg-[#111] px-3 py-1.5 text-sm text-white focus:border-[#FFD300] focus:outline-none"
+              className="w-full rounded-lg border border-zinc-700 bg-canvas px-3 py-1.5 text-sm text-white focus:border-brand focus:outline-none"
             />
           </div>
         </div>
@@ -124,16 +124,16 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
                 return (
                   <div
                     key={pid}
-                    className="flex items-center justify-between rounded-xl border border-[#FFD300]/30 bg-[#141414] px-3 py-2"
+                    className="flex items-center justify-between rounded-xl border border-brand/30 bg-surface px-3 py-2"
                   >
                     <label className="flex flex-1 cursor-pointer items-center gap-2.5">
                       <input
                         type="checkbox"
                         checked
                         onChange={() => toggle(pid)}
-                        className="h-4 w-4 accent-[#FFD300]"
+                        className="h-4 w-4 accent-brand"
                       />
-                      <span className="font-mono text-xs text-[#FFD300]">{String(idx + 1).padStart(2, '0')}.</span>
+                      <span className="font-mono text-xs text-brand">{String(idx + 1).padStart(2, '0')}.</span>
                       <span className="text-sm font-semibold text-white">{p.title}</span>
                       <span className="text-xs text-zinc-500">({p.estimated_key} · {Math.round(p.bpm)} BPM)</span>
                     </label>
@@ -162,14 +162,14 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
                 .map((p) => (
                   <div
                     key={p.project_id}
-                    className="flex items-center rounded-xl border border-zinc-800 bg-[#121212] px-3 py-2 opacity-60"
+                    className="flex items-center rounded-xl border border-zinc-800 bg-canvas px-3 py-2 opacity-60"
                   >
                     <label className="flex flex-1 cursor-pointer items-center gap-2.5">
                       <input
                         type="checkbox"
                         checked={false}
                         onChange={() => toggle(p.project_id)}
-                        className="h-4 w-4 accent-[#FFD300]"
+                        className="h-4 w-4 accent-brand"
                       />
                       <span className="text-sm text-zinc-300">{p.title}</span>
                     </label>
@@ -189,7 +189,7 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
           <button
             disabled={busy || selectedIds.length === 0}
             onClick={handleCompile}
-            className="flex items-center gap-1.5 rounded-lg bg-[#FFD300] px-5 py-2 text-xs font-bold text-black hover:bg-[#FFE344] disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-brand px-5 py-2 text-xs font-bold text-black hover:bg-highlight disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             Genera Setlist PDF ({selectedIds.length})

@@ -45,6 +45,14 @@ from rich.rule import Rule
 from rich.table import Table
 from typing_extensions import Annotated
 
+# La scelta del runtime precede il rilevamento hardware in config.
+if _sys.argv[1:2] in (["studio"], ["process"], ["check"]) and "--help" not in _sys.argv:
+    from dotenv import load_dotenv
+    from ghepensai.whisper_rocm import enable_whisper_rocm
+
+    load_dotenv()
+    enable_whisper_rocm()
+
 from ghepensai import config
 from ghepensai.hardware import HardwareBackendManager
 
@@ -82,7 +90,7 @@ def _print_banner() -> None:
     console.print(f"  [dim yellow]{_LINE}[/dim yellow]  [dim white]v{_VERSION}[/dim white]")
     console.print("  [bold white]GhePensAI Studio — Canzonieri AI 100% Locali[/bold white]")
     console.print(
-        "  [dim]Mel-Band RoFormer 2-Stem  \u00b7  Beat This!  \u00b7  Neural BTC 170+  \u00b7  Qwen3-ASR[/dim]"
+        "  [dim]Mel-Band RoFormer 2-Stem  \u00b7  Beat This!  \u00b7  Neural BTC 170+  \u00b7  Whisper large-v3-turbo[/dim]"
     )
     console.print(f"  [bold cyan]\u26a1 {hw.short_badge}  [Tier: {tier_lbl}][/bold cyan]")
     console.print()
@@ -417,8 +425,8 @@ def process(
             timings["Accordi BTC"] = perf_counter() - t0
             progress.update(t3, total=1, completed=1, description=f"[green]3/5[/green] Accordi BTC: {len(chord_timeline.events)} cambi, tonalita' {chord_timeline.estimated_key or '?'}")
 
-            # 4. Qwen3-ASR + ForcedAligner (100% locale di default)
-            t4 = progress.add_task("[yellow]4/5[/yellow] Trascrizione Cantato Multilingua (Qwen3-ASR)...", total=None)
+            # 4. Trascrizione locale
+            t4 = progress.add_task("[yellow]4/5[/yellow] Trascrizione del cantato...", total=None)
             from ghepensai.transcriber.qwen_asr_adapter import transcribe_hybrid
 
             t0 = perf_counter()
@@ -505,6 +513,7 @@ def check() -> None:
     console.print(Rule(title=f"[bold yellow]  DIPENDENZE STUDIO {config.VERSION}  [/bold yellow]", style="dim yellow"))
     console.print()
 
+    console.print(f"  Whisper: {config.WHISPER_DEVICE} · {config.WHISPER_COMPUTE_TYPE}")
     deps: list[tuple[str, str, str]] = [
         ("torch",           "torch (PyTorch)",   "Core ML"),
         ("audio_separator", "audio-separator",   "Separazione RoFormer / MDX"),
@@ -516,7 +525,7 @@ def check() -> None:
         ("transformers",    "transformers",      "BTC & Qwen3"),
         ("huggingface_hub", "huggingface-hub",   "Model Manager"),
         ("qwen_asr",        "qwen-asr",          "Qwen3-ASR + ForcedAligner"),
-        ("faster_whisper",  "faster-whisper",    "Fallback STT"),
+        ("faster_whisper",  "faster-whisper",    "Whisper"),
         ("librosa",         "librosa",           "MIR / CQT"),
         ("fastapi",         "fastapi",           "Studio Backend API"),
         ("uvicorn",         "uvicorn",           "Studio ASGI Server"),

@@ -6,7 +6,7 @@ export type AudioStemSource = 'original' | 'vocals' | 'instrumental';
 export type MixerStemName = 'vocals' | 'guitar' | 'bass' | 'drums' | 'piano' | 'other';
 export type MixerAudioFormat = 'mp3' | 'wav' | 'flac';
 export type ReverbType = 'room' | 'hall' | 'church';
-export type AsrEngine = 'whisper' | 'qwen3';
+export type AsrEngine = 'whisper' | 'qwen3' | 'qwen3-0.6b' | 'qwen3-1.7b';
 
 export interface SystemInfo {
   app_name: string;

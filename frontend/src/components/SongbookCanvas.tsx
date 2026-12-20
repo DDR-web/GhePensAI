@@ -301,7 +301,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           isActiveLine
             ? lightMode
               ? 'bg-amber-100/80 ring-1 ring-amber-400/70'
-              : 'bg-[#FFD300]/10 ring-1 ring-[#FFD300]/40'
+              : 'bg-brand/10 ring-1 ring-brand/40'
             : lightMode
             ? 'hover:bg-stone-200/50'
             : 'hover:bg-zinc-800/35'
@@ -322,10 +322,10 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                     onMouseLeave={() => setHoveredChord(null)}
                     className={`rounded-md border px-2 py-0.5 font-bold leading-snug transition ${
                       isChordActive
-                        ? 'scale-105 border-[#FFD300] bg-[#FFD300] text-black shadow-sm'
+                        ? 'scale-105 border-brand bg-brand text-black shadow-sm'
                         : lightMode
                         ? 'border-red-300/60 bg-red-50 text-red-700 hover:bg-red-100'
-                        : 'border-red-500/20 bg-red-500/5 text-[#FF6B6B] hover:border-[#FFD300]/50 hover:bg-[#FFD300]/15 hover:text-[#FFD300]'
+                        : 'border-red-500/20 bg-red-500/5 text-[#FF6B6B] hover:border-brand/50 hover:bg-brand/15 hover:text-brand'
                     }`}
                     title="Ascolta e correggi l’accordo"
                   >
@@ -368,10 +368,10 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                     style={{ left: `${col}ch`, top: lane * fontSize * 1.65 }}
                     className={`absolute top-0 rounded px-1 py-0.5 font-bold leading-none transition ${
                       isChordActive
-                        ? 'scale-105 bg-[#FFD300] text-black shadow-sm'
+                        ? 'scale-105 bg-brand text-black shadow-sm'
                         : lightMode
                         ? 'text-red-700 hover:bg-red-100'
-                        : 'text-[#FF6B6B] hover:bg-[#FFD300]/20 hover:text-[#FFD300]'
+                        : 'text-[#FF6B6B] hover:bg-brand/20 hover:text-brand'
                     }`}
                     title="Ascolta, correggi o sposta l’accordo nel testo"
                   >
@@ -400,7 +400,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                           isWordActive
                             ? lightMode
                               ? 'bg-amber-300 font-bold text-black'
-                              : 'bg-[#FFD300]/30 font-bold text-[#FFD300]'
+                              : 'bg-brand/30 font-bold text-brand'
                             : lightMode
                             ? 'hover:bg-stone-300/60'
                             : 'hover:bg-zinc-700/60'
@@ -431,7 +431,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
   return (
     <div
       className={`flex h-full flex-col overflow-hidden ${
-        lightMode ? 'bg-[#FAF9F5] text-stone-900' : 'bg-[#121212] text-zinc-100'
+        lightMode ? 'bg-[#FAF9F5] text-stone-900' : 'bg-canvas text-zinc-100'
       }`}
     >
       {/* Sticky Toolbar stile "Accordi e Spartiti Pro" */}
@@ -439,19 +439,19 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
         className={`flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs ${
           lightMode
             ? 'border-stone-300 bg-[#F2EFE7]'
-            : 'border-zinc-800 bg-[#181818]'
+            : 'border-zinc-800 bg-surface'
         }`}
       >
         {/* Notazione C-D-E <-> Do-Re-Mi */}
         <div
           className={`flex items-center rounded-lg border p-0.5 ${
-            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
           }`}
         >
           <button
             onClick={() => onNotationChange('en')}
             className={`rounded-md px-2 py-1 font-bold transition ${
-              notation === 'en' ? 'bg-[#FFD300] text-black' : 'text-zinc-400 hover:text-current'
+              notation === 'en' ? 'bg-brand text-black' : 'text-zinc-400 hover:text-current'
             }`}
           >
             C D E
@@ -459,7 +459,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           <button
             onClick={() => onNotationChange('it')}
             className={`rounded-md px-2 py-1 font-bold transition ${
-              notation === 'it' ? 'bg-[#FFD300] text-black' : 'text-zinc-400 hover:text-current'
+              notation === 'it' ? 'bg-brand text-black' : 'text-zinc-400 hover:text-current'
             }`}
           >
             Do Re Mi
@@ -472,7 +472,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           className={`rounded-lg border px-2.5 py-1.5 font-bold transition ${
             lightMode
               ? 'border-stone-300 bg-white text-stone-800 hover:border-red-500'
-              : 'border-zinc-700 bg-[#111] text-zinc-200 hover:border-[#FFD300]'
+              : 'border-zinc-700 bg-canvas text-zinc-200 hover:border-brand'
           }`}
         >
           {vocabMode === 'full' ? 'Completi (7/maj7)' : 'Semplificati (Triadi)'}
@@ -481,7 +481,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
         {/* Traspositore - / 0 / + */}
         <div
           className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 ${
-            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
           }`}
         >
           <button
@@ -523,7 +523,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
               capoApplied
                 ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
-                : 'border-[#FFD300]/50 bg-[#FFD300]/10 text-[#FFD300] hover:bg-[#FFD300]/20'
+                : 'border-brand/50 bg-brand/10 text-brand hover:bg-brand/20'
             }`}
             title="Applica la trasposizione per suonare con accordi aperti usando il capotasto"
           >
@@ -537,10 +537,10 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
         {/* Autoscroll */}
         <div
           className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 ${
-            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+            lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
           }`}
         >
-          <ScrollText className="h-3.5 w-3.5 text-[#FFD300]" />
+          <ScrollText className="h-3.5 w-3.5 text-brand" />
           <span className="font-semibold">Scorrimento <Info topic="scroll" /></span>
           {[0, 1, 2, 3, 4].map((spd) => (
             <button
@@ -548,7 +548,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
               onClick={() => setAutoscrollSpeed(spd)}
               className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
                 autoscrollSpeed === spd
-                  ? 'bg-[#FFD300] text-black'
+                  ? 'bg-brand text-black'
                   : 'text-zinc-400 hover:text-current'
               }`}
             >
@@ -563,10 +563,10 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             onClick={() => setShowDiagrams((v) => !v)}
             className={`rounded-lg border px-2 py-1.5 font-semibold ${
               showDiagrams
-                ? 'border-[#FFD300]/60 bg-[#FFD300]/15 text-[#FFD300]'
+                ? 'border-brand/60 bg-brand/15 text-brand'
                 : lightMode
                 ? 'border-stone-300 bg-white text-stone-600'
-                : 'border-zinc-700 bg-[#111] text-zinc-400'
+                : 'border-zinc-700 bg-canvas text-zinc-400'
             }`}
           >
             Diagrammi
@@ -578,17 +578,17 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                 setDiagramInstrument((i) => (i === 'guitar' ? 'piano' : 'guitar'))
               }
               className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
-                lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+                lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
               }`}
               title="Cambia tra diagrammi Chitarra e Pianoforte"
             >
               {diagramInstrument === 'guitar' ? (
                 <>
-                  <Guitar className="h-3.5 w-3.5 text-[#FFD300]" /> Chitarra
+                  <Guitar className="h-3.5 w-3.5 text-brand" /> Chitarra
                 </>
               ) : (
                 <>
-                  <Piano className="h-3.5 w-3.5 text-[#FFD300]" /> Piano
+                  <Piano className="h-3.5 w-3.5 text-brand" /> Piano
                 </>
               )}
             </button>
@@ -600,7 +600,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           <button
             onClick={() => setFontSize((s) => Math.max(11, s - 1))}
             className={`rounded-lg border px-2 py-1.5 font-bold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
             }`}
           >
             A-
@@ -608,7 +608,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           <button
             onClick={() => setFontSize((s) => Math.min(24, s + 1))}
             className={`rounded-lg border px-2 py-1.5 font-bold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
             }`}
           >
             A+
@@ -617,7 +617,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
 
           <button
             onClick={onOpenLyricsEditor}
-            className="flex items-center gap-1 rounded-lg border border-[#FFD300]/50 bg-[#FFD300]/10 px-2.5 py-1.5 font-bold text-[#FFD300] hover:bg-[#FFD300]/20"
+            className="flex items-center gap-1 rounded-lg border border-brand/50 bg-brand/10 px-2.5 py-1.5 font-bold text-brand hover:bg-brand/20"
           >
             <Edit3 className="h-3.5 w-3.5" /> Testo
           </button>
@@ -627,18 +627,18 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold ${
               lightMode
                 ? 'border-stone-400 bg-stone-800 text-white'
-                : 'border-zinc-700 bg-[#111] text-zinc-200 hover:border-zinc-500'
+                : 'border-zinc-700 bg-canvas text-zinc-200 hover:border-zinc-500'
             }`}
             title="Alterna Tema Scuro Studio e Carta Chiara stile Accordi e Spartiti"
           >
-            {lightMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5 text-[#FFD300]" />}
+            {lightMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5 text-brand" />}
             {lightMode ? 'Scuro' : 'Carta'}
           </button>
 
           <button
             onClick={handleCopyPlain}
             className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
             }`}
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
@@ -650,7 +650,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             type="button"
             disabled={exportingPdf}
             onClick={handleExportPdf}
-            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-2.5 py-1.5 font-bold text-black transition hover:bg-[#FFE344] disabled:cursor-wait disabled:opacity-60"
+            className="flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 font-bold text-black transition hover:bg-highlight disabled:cursor-wait disabled:opacity-60"
             title="Genera e scarica il canzoniere in PDF"
           >
             {exportingPdf ? (
@@ -663,7 +663,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           <a
             href={api.getExportUrl(project.project_id, 'md', { notation, semitones, vocabMode })}
             className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
             }`}
             title="Scarica Markdown (.md)"
           >
@@ -672,7 +672,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           <a
             href={api.getExportUrl(project.project_id, 'cho', { notation, semitones, vocabMode })}
             className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-[#111]'
+              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
             }`}
             title="Scarica ChordPro (.cho)"
           >
@@ -689,7 +689,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             <div>
               <h1 className="text-3xl font-black tracking-tight">{sheet.title}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
-                <span className="rounded-md bg-[#FFD300] px-2 py-0.5 text-black">
+                <span className="rounded-md bg-brand px-2 py-0.5 text-black">
                   Tonalità: {displayedKey}
                 </span>
                 <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-200">
@@ -740,7 +740,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
                   <button
                     onClick={() => onSeekAndPlay(section.start_time)}
                     className={`flex items-center gap-1.5 text-sm font-black uppercase tracking-wider hover:underline ${
-                      lightMode ? 'text-amber-700' : 'text-[#FFD300]'
+                      lightMode ? 'text-amber-700' : 'text-brand'
                     }`}
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
@@ -809,8 +809,8 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           aria-live="polite"
           className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/70 backdrop-blur-[2px]"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-700/80 bg-[#171717] p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#FFD300]/15 text-[#FFD300]">
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-700/80 bg-surface p-6 text-center shadow-2xl">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand/15 text-brand">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
             <p className="text-sm font-black tracking-tight text-white">
@@ -822,11 +822,11 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
             </p>
             <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
               <div
-                className="h-full rounded-full bg-[#FFD300] transition-all duration-150 ease-out"
+                className="h-full rounded-full bg-brand transition-all duration-150 ease-out"
                 style={{ width: `${Math.round(pdfProgress)}%` }}
               />
             </div>
-            <p className="mt-2 font-mono text-[11px] font-bold text-[#FFD300]">
+            <p className="mt-2 font-mono text-[11px] font-bold text-brand">
               {Math.round(pdfProgress)}%
             </p>
           </div>

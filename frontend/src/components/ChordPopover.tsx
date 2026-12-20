@@ -77,7 +77,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
         className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${
           lightMode
             ? 'border-stone-300 bg-[#FAF9F5] text-stone-900'
-            : 'border-zinc-700 bg-[#1B1B1B] text-zinc-100'
+            : 'border-zinc-700 bg-surface text-zinc-100'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -86,14 +86,14 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
             <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               Modifica rapida accordo <Info topic="chords" />
             </p>
-            <h3 className={`text-xl font-black ${lightMode ? 'text-red-700' : 'text-[#FFD300]'}`}>
+            <h3 className={`text-xl font-black ${lightMode ? 'text-red-700' : 'text-brand'}`}>
               {displayCurrent}
             </h3>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => onPlayFromChord(chord.start_time)}
-              className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-2.5 py-1.5 text-xs font-bold text-black hover:bg-[#FFE344]"
+              className="flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 text-xs font-bold text-black hover:bg-highlight"
               title="Ascolta da questo accordo"
             >
               <Play className="h-3.5 w-3.5 fill-current" /> Ascolta
@@ -128,20 +128,20 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
                     onClick={() => onSelectLabel(chord.id, cand.chord_label)}
                     className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left transition ${
                       isSelected
-                        ? 'border-[#FFD300] bg-[#FFD300]/15'
+                        ? 'border-brand bg-brand/15'
                         : lightMode
                         ? 'border-stone-300 bg-white hover:border-red-400'
-                        : 'border-zinc-700 bg-[#141414] hover:border-zinc-500'
+                        : 'border-zinc-700 bg-surface hover:border-zinc-500'
                     }`}
                   >
                     <div className="flex items-center gap-2">
                       <span className="font-sheet text-sm font-bold">{candDisplay}</span>
-                      {isSelected && <Check className="h-3.5 w-3.5 text-[#FFD300]" />}
+                      {isSelected && <Check className="h-3.5 w-3.5 text-brand" />}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="h-1.5 w-14 overflow-hidden rounded-full bg-zinc-700/60">
                         <div
-                          className="h-full rounded-full bg-[#FFD300]"
+                          className="h-full rounded-full bg-brand"
                           style={{ width: `${Math.max(8, pct)}%` }}
                         />
                       </div>
@@ -174,7 +174,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => onMovePosition(chord.id, Math.max(0, chord.char_position - 1))}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-[#FFD300] hover:text-[#FFD300]"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-brand hover:text-brand"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Un carattere a sinistra
             </button>
@@ -182,7 +182,7 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
               onClick={() =>
                 onMovePosition(chord.id, Math.min(maxLineLength + 12, chord.char_position + 1))
               }
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-[#FFD300] hover:text-[#FFD300]"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800/80 py-2 text-xs font-bold text-white hover:border-brand hover:text-brand"
             >
               Un carattere a destra <ArrowRight className="h-3.5 w-3.5" />
             </button>
@@ -202,15 +202,15 @@ export const ChordPopover: React.FC<ChordPopoverProps> = ({
             value={customVal}
             onChange={(e) => setCustomVal(e.target.value)}
             placeholder="Es. Fmaj7, Am7, D/F#..."
-            className={`flex-1 rounded-lg border px-3 py-2 font-sheet text-sm focus:border-[#FFD300] focus:outline-none ${
+            className={`flex-1 rounded-lg border px-3 py-2 font-sheet text-sm focus:border-brand focus:outline-none ${
               lightMode
                 ? 'border-stone-300 bg-white text-stone-900'
-                : 'border-zinc-700 bg-[#121212] text-white'
+                : 'border-zinc-700 bg-canvas text-white'
             }`}
           />
           <button
             type="submit"
-            className="rounded-lg bg-[#FFD300] px-3.5 py-2 text-xs font-bold text-black hover:bg-[#FFE344]"
+            className="rounded-lg bg-brand px-3.5 py-2 text-xs font-bold text-black hover:bg-highlight"
           >
             Salva
           </button>

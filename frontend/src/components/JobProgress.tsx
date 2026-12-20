@@ -16,7 +16,7 @@ export function DownloadProgress({ transfer }: { transfer?: JobStatus['download'
 
   return (
     <div className="mb-2.5 space-y-1.5 text-xs">
-      <div className="flex items-start justify-between gap-2 text-[#FFD300]">
+      <div className="flex items-start justify-between gap-2 text-brand">
         <span className="min-w-0 break-all">
           {transfer ? `Download · ${transfer.name}` : 'Preparazione download…'}
         </span>
@@ -34,11 +34,11 @@ export function DownloadProgress({ transfer }: { transfer?: JobStatus['download'
         aria-valuenow={percent}
       >
         {percent === undefined ? (
-          <div className="h-full w-full animate-pulse bg-[#FFD300]/60" />
+          <div className="h-full w-full animate-pulse bg-brand/60" />
         ) : (
           <div
-            className="h-full bg-[#FFD300] transition-all duration-300"
-            style={{ width: `${percent}%` }}
+            className="h-full bg-brand origin-left transition-transform duration-500 ease-linear"
+            style={{ transform: `scaleX(${Math.min(1, count / total!)})` }}
           />
         )}
       </div>
@@ -64,7 +64,7 @@ export function CancelJobButton({
       className={`group flex w-full items-center justify-center gap-2 rounded-xl border py-3 text-sm font-black shadow-lg transition ${
         cancelRequested
           ? 'cursor-wait border-red-500/40 bg-red-950/60 text-red-300'
-          : 'cursor-pointer border-[#FFD300]/50 bg-[#FFD300]/15 text-[#FFD300] hover:border-red-500 hover:bg-red-600 hover:text-white'
+          : 'cursor-pointer border-brand/50 bg-brand/15 text-brand hover:border-red-500 hover:bg-red-600 hover:text-white'
       }`}
     >
       {cancelRequested ? (
@@ -98,7 +98,7 @@ export function JobProgressCard({
   const currentStepIndex = steps.findIndex((step) => step.key === job.phase);
   const isJobRunning = job.status === 'queued' || job.status === 'running';
   return (
-    <div className="rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
+    <div className="rounded-2xl border border-zinc-800 bg-surface p-3.5 text-xs">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span
           className={`font-bold ${
@@ -108,11 +108,12 @@ export function JobProgressCard({
                 ? 'text-emerald-400'
                 : job.status === 'cancelled'
                   ? 'text-zinc-400'
-                  : 'text-[#FFD300]'
+                  : 'text-brand'
           }`}
         >
           {job.message}
-        </span> <Info topic="progress" />
+        </span>{' '}
+        <Info topic="progress" />
         <div className="flex shrink-0 items-center gap-2">
           {isJobRunning && !job.cancel_requested && (
             <button
@@ -136,13 +137,13 @@ export function JobProgressCard({
                 ? 'bg-emerald-500'
                 : job.status === 'cancelled'
                   ? 'bg-zinc-600'
-                  : 'bg-[#FFD300]'
+                  : 'bg-brand'
           }`}
           style={{ width: `${Math.round(job.progress * 100)}%` }}
         />
       </div>
 
-      {(isJobRunning && (job.download || job.phase === 'download')) && (
+      {isJobRunning && (job.download || job.phase === 'download') && (
         <DownloadProgress transfer={job.download} />
       )}
       <div
@@ -159,7 +160,7 @@ export function JobProgressCard({
                 done
                   ? 'bg-emerald-950/70 text-emerald-400'
                   : active
-                    ? 'bg-[#FFD300] text-black'
+                    ? 'bg-brand text-black'
                     : 'bg-zinc-900 text-zinc-500'
               }`}
             >

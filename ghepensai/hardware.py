@@ -368,7 +368,7 @@ class HardwareBackendManager:
     ) -> str:
         """
         Restituisce il device ottimale ('cuda', 'mps', 'cpu') per uno specifico task.
-        - 'whisper' (CTranslate2): usa 'cuda' solo se CTranslate2 vede GPU CUDA, altrimenti 'cpu'.
+        - 'whisper' (CTranslate2): MLX su Apple Silicon, interfaccia cuda su ROCm/CUDA, altrimenti CPU.
         - 'qwen_asr', 'beat_this': 'cuda' su ROCm/CUDA, 'mps' su Apple Silicon, 'cpu' su DirectML/CPU.
         - 'btc': 'cuda' su ROCm/CUDA, 'cpu' su MPS/DirectML/CPU (chunk piccoli più veloci su CPU che MPS).
         - requires_complex_fft=True: fallback 'cpu' se il backend non supporta FFT complessa.
@@ -382,11 +382,25 @@ class HardwareBackendManager:
         profile = cls.detect_profile()
 
         if task == "whisper":
-            if profile.accelerator == AcceleratorType.CPU:
+            if profile.accelerator == AcceleratorType.MPS:
+                try:
+                    import mlx.core as mx
+                    from importlib.util import find_spec
+
+                    if mx.metal.is_available() and find_spec("mlx_whisper"):
+                        return "mlx"
+                except (ImportError, OSError, RuntimeError, AttributeError):
+                    logger.info("MLX non disponibile per Whisper, uso la CPU.")
+                return "cpu"
+            if profile.accelerator not in (AcceleratorType.CUDA, AcceleratorType.ROCM):
                 return "cpu"
             try:
                 import ctranslate2
                 if ctranslate2.get_cuda_device_count() > 0:
+                    if profile.accelerator == AcceleratorType.ROCM:
+                        # Anche la build HIP di CTranslate2 espone il device come cuda.
+                        types = ctranslate2.get_supported_compute_types("cuda")
+                        return "cuda" if "float16" in types else "cpu"
                     if _can_load_cublas12():
                         return "cuda"
                     logger.warning(
@@ -424,7 +438,7 @@ class HardwareBackendManager:
     def get_whisper_compute_type(cls) -> str:
         """Restituisce il compute_type ottimale per faster-whisper (CTranslate2)."""
         dev = cls.get_device_for_task("whisper")
-        if dev == "cuda":
+        if dev in ("cuda", "mlx"):
             return "float16"
         return "int8"
 

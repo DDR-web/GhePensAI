@@ -1,3 +1,6 @@
+import {Heading} from './WorkspaceIntro';
+import {analysisSettings,LibraryToggle,StudioContext} from './Studio';
+import {AudioDrop} from './AudioDrop';
 import { Info } from './Info';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -5,7 +8,6 @@ import {
   Disc3,
   Download,
   Drum,
-  FileAudio,
   FolderOpen,
   Guitar,
   Headphones,
@@ -19,7 +21,6 @@ import {
   Sliders,
   Sparkles,
   Trash2,
-  Upload,
   Volume2,
   VolumeX,
   XCircle,
@@ -162,7 +163,7 @@ const VerticalGoldFader: React.FC<{
       {/* Mini VU peak bar */}
       <div className="relative h-28 w-1.5 overflow-hidden rounded-full bg-zinc-900">
         <div
-          className="absolute right-0 bottom-0 left-0 rounded-full bg-gradient-to-t from-emerald-500 via-[#FFD300] to-red-500 transition-[height] duration-75"
+          className="absolute right-0 bottom-0 left-0 rounded-full bg-gradient-to-t from-emerald-500 via-brand to-red-500 transition-[height] duration-75"
           style={{ height: `${muted ? 0 : vuPct}%` }}
         />
       </div>
@@ -176,7 +177,7 @@ const VerticalGoldFader: React.FC<{
         onDoubleClick={onDoubleClick}
         title="Trascina per regolare il volume (doppio click = 0 dB)"
         className={`relative h-28 w-3.5 cursor-ns-resize rounded-full bg-zinc-800/95 ring-1 ring-zinc-700/70 transition ${
-          disabled ? 'cursor-not-allowed opacity-40' : 'hover:ring-[#FFD300]/60'
+          disabled ? 'cursor-not-allowed opacity-40' : 'hover:ring-brand/60'
         }`}
       >
         {/* 0 dB unity mark */}
@@ -187,7 +188,7 @@ const VerticalGoldFader: React.FC<{
         {/* Golden active fill */}
         <div
           className={`pointer-events-none absolute right-0 bottom-0 left-0 rounded-full transition-colors ${
-            muted ? 'bg-zinc-600/60' : 'bg-[#FFD300]'
+            muted ? 'bg-zinc-600/60' : 'bg-brand'
           }`}
           style={{ height: `${fillPct}%` }}
         />
@@ -206,6 +207,7 @@ const VerticalGoldFader: React.FC<{
 };
 
 interface MixerConsoleProps {
+  active:boolean;
   sysInfo: SystemInfo | null;
   songbookProjects: ProjectSummary[];
   externalSessionId?: string | null;
@@ -215,7 +217,7 @@ interface MixerConsoleProps {
 }
 
 export const MixerConsole: React.FC<MixerConsoleProps> = ({
-  sysInfo,
+  active,sysInfo,
   songbookProjects,
   externalSessionId,
   externalJobId,
@@ -231,9 +233,12 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   // Upload & Job state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [upload,setUpload]=useState<number|null>(null);
+  const [uploadError,setUploadError]=useState("");
   const [customTitle, setCustomTitle] = useState('');
-  const [tierOverride, setTierOverride] = useState<'auto' | PerformanceTier>('auto');
+  const {prefs,update}=React.useContext(StudioContext);
+  const {language,advanced}=prefs;
+  const {mixerTier:tierOverride,asr,songTier,snapMs,songNeural}=analysisSettings(prefs);
   const [autoDereverb, setAutoDereverb] = useState(false);
   const [initialPreset, setInitialPreset] = useState('rehearsal_fix');
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
@@ -257,7 +262,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const lastMasterVolRef = useRef<number>(0.92);
+  const lastMasterVolRef = useRef<number>(1);
   const [shortcutHud, setShortcutHud] = useState<string | null>(null);
   const hudTimerRef = useRef<number | null>(null);
 
@@ -269,6 +274,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   // Real-time 6-track WebAudio Engine
   const player = useMultiTrackMixer(activeSession, mixerState, bypassCompare);
+  useEffect(()=>{if(!active)player.pause()},[active]);
 
   const handleMixerVolumeChange = useCallback(
     (v: number) => {
@@ -318,7 +324,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   );
 
   usePlayerShortcuts({
-    enabled: Boolean(activeSession),
+    enabled: active && Boolean(activeSession),
     isReady: player.isReady,
     onTogglePlay: handleMixerTogglePlay,
     onToggleMute: handleMixerToggleMute,
@@ -347,11 +353,6 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         const [pRes, sRes] = await Promise.all([api.listMixerPresets(), api.listMixerSessions()]);
         setPresets(pRes.presets);
         setSessions(sRes.sessions);
-        if (!externalSessionId && sRes.sessions.length > 0) {
-          const full = await api.getMixerSession(sRes.sessions[0].session_id);
-          setActiveSession(full);
-          setMixerState(full.mixer_state);
-        }
       } catch {
         // ignore startup error
       }
@@ -500,17 +501,19 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const handleFilePicked = (file: File | null) => {
     setSelectedFile(file);
+    if (!file) setCustomTitle("");
     if (file) {
       setCustomTitle(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
     }
   };
 
   const handleStartSeparation = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile||upload!==null) return;
     player.pause();
     try {
+      setUpload(0);setUploadError("");
       const res = await api.separateMixerAudio({
-        file: selectedFile,
+        file: selectedFile,progress:setUpload,
         title: customTitle.trim() || undefined,
         tier: tierOverride === 'auto' ? undefined : tierOverride,
         autoDereverb,
@@ -528,8 +531,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         session_id: res.session_id,
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Errore avvio separazione');
-    }
+      setUploadError(err instanceof Error ? err.message : 'Errore avvio separazione');
+    } finally {setUpload(null)}
   };
 
   const handleOpenSession = async (sessionId: string) => {
@@ -650,6 +653,11 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     try {
       const res = await api.sendMixerToSongbook(activeSession.session_id, {
         title: activeSession.title,
+        language: language==='auto'?undefined:language,
+        tier: songTier==='auto'?undefined:songTier,
+        snap_tolerance_ms:snapMs,
+        asr_engine:asr,
+        neural_beats:songNeural,
         mixer_state: mixerState,
       });
       onJobStartedInSongbook(res.job_id, res.project_id);
@@ -728,81 +736,35 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   );
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-[#121212] text-zinc-100">
+    <div className={activeSession?"editor":"landing"}>
       {/* LEFT SIDEBAR: Upload Audio + 6-Stem Options + Live Progress + Saved Mixer Sessions */}
-      <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-[#171717] lg:w-96">
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          {/* 1. Drag & Drop Upload */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              handleFilePicked(e.dataTransfer.files?.[0] || null);
-            }}
-            className={`rounded-2xl border-2 border-dashed p-4 text-center transition ${
-              isDragging
-                ? 'border-[#FFD300] bg-[#FFD300]/10'
-                : selectedFile
-                ? 'border-emerald-500/60 bg-emerald-950/20'
-                : 'border-zinc-700 bg-[#121212] hover:border-[#FFD300]/60'
-            }`}
-          >
-            <FileAudio className="mx-auto mb-2 h-7 w-7 text-[#FFD300]" />
-            {selectedFile ? (
-              <div>
-                <p className="truncate text-xs font-bold text-emerald-400">
-                  ✓ {selectedFile.name}
-                </p>
-                <p className="text-[11px] text-zinc-400">
-                  {(selectedFile.size / (1024 * 1024)).toFixed(1)} MB
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs font-semibold text-zinc-300">
-                Carica una registrazione da sala prove o brano
-                <span className="mt-0.5 block text-[11px] font-normal text-zinc-500">
-                  MP3 · WAV · FLAC · M4A · OGG
-                </span>
-              </p>
-            )}
-
-            <label className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-zinc-700">
-              <Upload className="h-3.5 w-3.5" /> Sfoglia File
-              <input
-                type="file"
-                accept=".mp3,.wav,.flac,.m4a,.ogg,.aac,.mp4"
-                className="hidden"
-                onChange={(e) => handleFilePicked(e.target.files?.[0] || null)}
-              />
-            </label>
-          </div>
-
+      {activeSession&&<LibraryToggle module="mixer" title={activeSession.title} busy={isJobRunning||upload!==null}/>}
+      <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-surface lg:w-96">
+        <div className="workspace-body flex-1 space-y-4 overflow-y-auto p-4">
+          <Heading id="mixer"/>
+          <AudioDrop file={selectedFile} change={f=>{handleFilePicked(f);setUploadError("")}} disabled={isJobRunning||upload!==null} progress={upload}/>
+          {uploadError&&<p role="alert" className="text-sm text-red-300">{uploadError}</p>}
           {/* 2. Quick 6-Stem Options */}
-          <div className="space-y-3 rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
+          <div className="setup space-y-3 rounded-2xl border border-zinc-800 bg-surface p-3.5 text-xs">
             <div>
-              <label className="mb-1 block font-semibold text-zinc-400">Titolo Sessione</label>
+              <label className="mb-1 block font-semibold text-zinc-400">Titolo sessione</label>
               <input
-                value={customTitle}
+                aria-label="Titolo sessione" value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder="Es. Prova Sala Martedì..."
-                className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                placeholder="Nome del file audio"
+                className="w-full rounded-lg border border-zinc-700 bg-surface px-2.5 py-1.5 text-xs text-white focus:border-brand focus:outline-none"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block font-semibold text-zinc-400">Preset Iniziale <Info topic="preset" /></label>
+                <label className="mb-1 block font-semibold text-zinc-400">Preset iniziale <Info topic="preset" /></label>
                 <select
-                  value={initialPreset}
+                  aria-label="Preset iniziale" value={initialPreset}
                   onChange={(e) => setInitialPreset(e.target.value)}
-                  className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-700 bg-surface px-2 py-1.5 text-xs text-white focus:border-brand focus:outline-none"
                 >
-                  <option value="rehearsal_fix">Salva Sala Prove</option>
+                  <option value="rehearsal_fix">Sala prove</option>
                   <option value="clean_demo">Demo Pulita</option>
                   <option value="vocal_focus">Focus Voce</option>
                   <option value="live_punch">Live Rock</option>
@@ -811,14 +773,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-zinc-400">Motore AI <Info topic="tier" /></label>
+                <label className="mb-1 block font-semibold text-zinc-400">Profilo AI <Info topic="separation" /></label>
                 <select
-                  value={tierOverride}
-                  onChange={(e) => setTierOverride(e.target.value as 'auto' | PerformanceTier)}
-                  className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-xs text-white focus:border-[#FFD300] focus:outline-none"
+                  aria-label="Profilo AI" title={!advanced?"Attiva le impostazioni avanzate per scegliere il modello":undefined} disabled={!advanced} value={tierOverride}
+                  onChange={(e) => update({mixerTier:e.target.value as 'auto' | PerformanceTier})}
+                  className="w-full rounded-lg border border-zinc-700 bg-surface px-2 py-1.5 text-xs text-white focus:border-brand focus:outline-none"
                 >
                   <option value="auto">
-                    Auto ({sysInfo?.tier === 'studio' ? 'BS-RoFormer 6s' : 'HTDemucs 6s'})
+                    Auto · {sysInfo?.tier==='studio'?'Studio':'Portable'}
                   </option>
                   <option value="studio">STUDIO · BS-RoFormer SW</option>
                   <option value="portable">PORTABLE · HTDemucs 6s</option>
@@ -826,14 +788,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center"><label className="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-[#181818] px-2.5 py-2 text-[11px] text-zinc-300 hover:border-zinc-700">
+            <div className="flex items-center"><label className="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-zinc-800 bg-surface px-2.5 py-2 text-[11px] text-zinc-300 hover:border-zinc-700">
               <input
                 type="checkbox"
                 checked={autoDereverb}
                 onChange={(e) => setAutoDereverb(e.target.checked)}
-                className="accent-[#FFD300]"
+                className="accent-brand"
               />
-              <span>Asciuga rimbombo ({(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' ? 'AI De-Reverb' : 'DSP'})</span>
+              <span>Riduci riverbero ({(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' ? 'AI De-Reverb' : 'DSP'})</span>
             </label> <Info topic="dry" /></div>
 
             <ModelNotice operation="mixer" tier={tierOverride} dereverb={autoDereverb} />
@@ -845,7 +807,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 className={`group flex w-full items-center justify-center gap-2 rounded-xl border py-3 text-sm font-black shadow-lg transition ${
                   activeJob?.cancel_requested
                     ? 'cursor-wait border-red-500/40 bg-red-950/60 text-red-300'
-                    : 'cursor-pointer border-[#FFD300]/50 bg-[#FFD300]/15 text-[#FFD300] hover:border-red-500 hover:bg-red-600 hover:text-white'
+                    : 'cursor-pointer border-brand/50 bg-brand/15 text-brand hover:border-red-500 hover:bg-red-600 hover:text-white'
                 }`}
               >
                 {activeJob?.cancel_requested ? (
@@ -865,11 +827,11 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               </button>
             ) : (
               <button
-                disabled={!selectedFile}
+                disabled={!selectedFile||upload!==null}
                 onClick={handleStartSeparation}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-black text-black shadow-lg transition hover:bg-highlight disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Sliders className="h-4 w-4" /> SEPARA 6 TRACCE
+                <Sliders className="h-4 w-4" /> Separa 6 tracce
               </button>
             )}
 
@@ -887,7 +849,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       e.target.value = '';
                     }
                   }}
-                  className="w-full rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-[#FFD300] focus:outline-none"
+                  className="w-full rounded-lg border border-zinc-700 bg-surface px-2.5 py-1.5 text-xs text-zinc-200 focus:border-brand focus:outline-none"
                 >
                   <option value="">Seleziona dal Canzoniere...</option>
                   {songbookProjects.map((p) => (
@@ -902,7 +864,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
           {/* 3. Live Progress Card */}
           {activeJob && (
-            <div className="rounded-2xl border border-zinc-800 bg-[#131313] p-3.5 text-xs">
+            <div className="rounded-2xl border border-zinc-800 bg-surface p-3.5 text-xs">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span
                   className={`font-bold ${
@@ -912,7 +874,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       ? 'text-emerald-400'
                       : activeJob.status === 'cancelled'
                       ? 'text-zinc-400'
-                      : 'text-[#FFD300]'
+                      : 'text-brand'
                   }`}
                 >
                   {activeJob.message}
@@ -941,7 +903,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       ? 'bg-emerald-500'
                       : activeJob.status === 'cancelled'
                       ? 'bg-zinc-600'
-                      : 'bg-[#FFD300]'
+                      : 'bg-brand'
                   }`}
                   style={{ width: `${Math.round(activeJob.progress * 100)}%` }}
                 />
@@ -962,15 +924,15 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
           )}
 
           {/* 4. Saved Mixer Sessions */}
-          <div>
+          <div className="saved">
             <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-zinc-400">
               <span className="flex items-center gap-1.5">
-                <FolderOpen className="h-3.5 w-3.5 text-[#FFD300]" /> Sessioni Mixer ({sessions.length})
+                <FolderOpen className="h-3.5 w-3.5 text-brand" /> Sessioni salvate ({sessions.length})
               </span>
             </div>
             {sessions.length === 0 ? (
-              <p className="rounded-xl border border-zinc-800 bg-[#131313] p-4 text-center text-xs text-zinc-500">
-                Nessuna traccia ancora separata. Carica un audio qui sopra per iniziare!
+              <p className="rounded-xl border border-zinc-800 bg-surface p-4 text-center text-xs text-zinc-500">
+                Qui troverai le tue sessioni dopo la prima separazione.
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -979,17 +941,17 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   return (
                     <div
                       key={s.session_id}
-                      onClick={() => handleOpenSession(s.session_id)}
+                      role="button" tabIndex={0} onKeyDown={e=>{if(e.target===e.currentTarget&&e.key==="Enter")e.currentTarget.click()}} onClick={() => handleOpenSession(s.session_id)}
                       className={`group flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 transition ${
                         selected
-                          ? 'border-[#FFD300] bg-[#FFD300]/10'
-                          : 'border-zinc-800 bg-[#131313] hover:border-zinc-600'
+                          ? 'border-brand bg-brand/10'
+                          : 'border-zinc-800 bg-surface hover:border-zinc-600'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-bold text-white">{s.title}</p>
                         <p className="text-[10px] text-zinc-400">
-                          {s.stems_count} stem · {formatTime(s.duration_seconds)}
+                          {s.stems_count} tracce · {formatTime(s.duration_seconds)}
                           {s.has_dereverb ? ' · Dry AI' : ''}
                         </p>
                       </div>
@@ -1009,40 +971,22 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         </div>
       </aside>
 
-      {/* MAIN STUDIO CONSOLE AREA — Preserves the exact loved MixerRoadmapPreview aesthetic */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Console */}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">{activeSession&&<>
         <div className="flex-1 overflow-y-auto p-6 lg:p-8">
-          <div className="mx-auto w-full max-w-5xl rounded-2xl border border-zinc-800 bg-[#1A1A1A] p-6 shadow-2xl lg:p-7">
+          <div className="console mx-auto w-full max-w-5xl">
             {/* Console Header */}
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#FFD300]/40 bg-[#FFD300]/10 px-3 py-1 text-xs font-bold text-[#FFD300]">
-                  <Sliders className="h-3.5 w-3.5" /> STEP 1 — SALA PROVE MINI-MIXER (ZERO-DAW) <Info topic="mixer" />
+                <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-xs font-bold text-brand">
+                  <Sliders className="h-3.5 w-3.5" /> Sala Prove · Mini-Mixer <Info topic="mixer" />
                 </div>
                 <h2 className="text-2xl font-black tracking-tight text-white">
-                  {activeSession
-                    ? activeSession.title
-                    : 'Separatore 6-Stem & Mini-Mixer da Sala Prove'}
+                  {activeSession.title}
                 </h2>
-                <p className="mt-1 max-w-2xl text-xs text-zinc-400">
-                  {activeSession ? (
-                    <>
-                      Motore: <strong className="text-zinc-200">{activeSession.separation_engine}</strong>{' '}
-                      · {Object.keys(activeSession.stems).length} tracce isolate ·{' '}
-                      {formatTime(activeSession.duration_seconds)}
-                      {hasAnyDereverb && (
-                        <span className="ml-2 rounded bg-emerald-950/80 px-1.5 py-0.5 text-[10px] font-bold text-emerald-400">
-                          ✓ AI De-Reverb Attivo
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      Carica a sinistra la tua registrazione: ripulisci il rimbombo, regola i volumi dei 6
-                      strumenti senza aprire FL Studio e invia il mix pulito al{' '}
-                      <strong className="text-zinc-200">Canzoniere AI</strong>.
-                    </>
-                  )}
+                <p className="mt-1 text-xs text-zinc-400">
+                  {activeSession.separation_engine} · {Object.keys(activeSession.stems).length} tracce · {formatTime(activeSession.duration_seconds)}
+                  {hasAnyDereverb && <span className="ml-2 text-emerald-400">Riverbero ridotto</span>}
                 </p>
               </div>
 
@@ -1053,14 +997,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   {activeSession.stems.bass && (
                     <button disabled={isJobRunning}
                       onClick={() => { player.pause(); onSendBass(activeSession.session_id); }}
-                      className="flex items-center gap-2 rounded-xl border border-[#FFD300]/50 px-4 py-2.5 text-xs font-bold text-[#FFD300] hover:bg-[#FFD300]/10 disabled:opacity-50">
+                      className="flex items-center gap-2 rounded-xl border border-brand/50 px-4 py-2.5 text-xs font-bold text-brand hover:bg-brand/10 disabled:opacity-50">
                       <Guitar size={16}/> Trascrivi basso <ArrowRight size={15}/>
                     </button>
                   )}
                   <button
                     onClick={handleSendToSongbook}
                     disabled={sendingToSongbook || isJobRunning}
-                    className="flex items-center gap-2 rounded-xl bg-[#FFD300] px-4 py-2.5 text-xs font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:opacity-50"
+                    className="flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-black text-black shadow-lg transition hover:bg-highlight disabled:opacity-50"
                     title="Renderizza il mix pulito e genera subito il Canzoniere con accordi e testo"
                   >
                     {sendingToSongbook ? (
@@ -1069,7 +1013,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       </>
                     ) : (
                       <>
-                        <Music2 className="h-4 w-4" /> Invia Mix al Canzoniere AI
+                        <Music2 className="h-4 w-4" /> Invia al Canzoniere
                         <ArrowRight className="h-4 w-4" />
                       </>
                     )}
@@ -1082,7 +1026,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
             {presets.length > 0 && (
               <div className="mt-5 flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  Preset:
+                  Preset
                 </span>
                 {presets.map((pr) => {
                   const isActive = mixerState.preset === pr.id;
@@ -1094,8 +1038,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       title={pr.description}
                       className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-40 ${
                         isActive
-                          ? 'border-[#FFD300] bg-[#FFD300] text-black'
-                          : 'border-zinc-800 bg-[#131313] text-zinc-300 hover:border-zinc-600 hover:text-white'
+                          ? 'border-brand bg-brand text-black'
+                          : 'border-zinc-800 bg-surface text-zinc-300 hover:border-zinc-600 hover:text-white'
                       }`}
                     >
                       {pr.name}
@@ -1108,7 +1052,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       const rawP = presets.find((p) => p.id === 'raw');
                       if (rawP) handleApplyPreset(rawP);
                     }}
-                    className="ml-auto flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#131313] px-2.5 py-1 text-[11px] font-semibold text-zinc-400 hover:border-zinc-600 hover:text-white"
+                    className="ml-auto flex items-center gap-1 rounded-lg border border-zinc-800 bg-surface px-2.5 py-1 text-[11px] font-semibold text-zinc-400 hover:border-zinc-600 hover:text-white"
                     title="Ripristina tutti i canali a 0 dB"
                   >
                     <RotateCcw className="h-3 w-3" /> Reset
@@ -1126,7 +1070,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
             {/* WebAudio stem decode progress banner */}
             {activeSession && player.loadingStems && (
-              <div className="mt-4 flex items-center gap-3 rounded-xl border border-[#FFD300]/30 bg-[#FFD300]/10 px-4 py-2.5 text-xs text-[#FFD300]">
+              <div className="mt-4 flex items-center gap-3 rounded-xl border border-brand/30 bg-brand/10 px-4 py-2.5 text-xs text-brand">
                 <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                 <span className="font-bold">
                   Caricamento tracce nel mixer real-time ({player.loadProgress}%)...
@@ -1139,8 +1083,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               </div>
             )}
 
-            {/* 6 VERTICAL CHANNEL STRIPS (exact visual language from the loved preview!) */}
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-6">
+            {/* Canali */}
+            <div className="mt-5 channels grid gap-3">
               {CHANNELS.map((meta) => {
                 const Icon = meta.icon;
                 const present = availableStemsSet.has(meta.key);
@@ -1160,12 +1104,12 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     onClick={() => setSelectedStem(meta.key)}
                     className={`relative flex cursor-pointer flex-col items-center rounded-xl border p-3.5 transition ${
                       !activeSession
-                        ? 'border-zinc-800 bg-[#131313] opacity-80'
+                        ? 'border-zinc-800 bg-surface opacity-80'
                         : !present
-                        ? 'border-zinc-800/60 bg-[#111111] opacity-40'
+                        ? 'border-zinc-800/60 bg-canvas opacity-40'
                         : isSelected
-                        ? `${meta.ring} bg-[#161616] ring-1 ring-[#FFD300]/50 shadow-lg`
-                        : 'border-zinc-800 bg-[#131313] hover:border-zinc-700'
+                        ? `${meta.ring} bg-surface ring-1 ring-brand/50 shadow-lg`
+                        : 'border-zinc-800 bg-surface hover:border-zinc-700'
                     }`}
                   >
                     {/* Scarica singolo strumento */}
@@ -1177,10 +1121,10 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                           handleExport('single_stem', meta.key);
                         }}
                         title={`Scarica solo ${meta.name} (${exportFormat.toUpperCase()})`}
-                        className="absolute top-2 right-2 rounded-md border border-zinc-800 bg-zinc-900/90 p-1 text-zinc-400 transition hover:border-[#FFD300] hover:text-[#FFD300] disabled:opacity-40"
+                        className="absolute top-2 right-2 rounded-md border border-zinc-800 bg-zinc-900/90 p-1 text-zinc-400 transition hover:border-brand hover:text-brand disabled:opacity-40"
                       >
                         {isDownloadingThis ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-[#FFD300]" />
+                          <Loader2 className="h-3 w-3 animate-spin text-brand" />
                         ) : (
                           <Download className="h-3 w-3" />
                         )}
@@ -1189,7 +1133,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
                     <Icon className={`mb-1.5 h-6 w-6 ${meta.color}`} />
                     <span className="text-xs font-bold text-white">{meta.name}</span>
-                    <span className="mt-0.5 font-mono text-[10px] font-bold text-[#FFD300]">
+                    <span className="mt-0.5 font-mono text-[10px] font-bold text-brand">
                       {ch.mute
                         ? 'MUTO'
                         : `${ch.volume_db > 0 ? '+' : ''}${ch.volume_db.toFixed(1)} dB`}
@@ -1229,7 +1173,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                         onChange={(e) =>
                           updateChannel(meta.key, { pan: Number(e.target.value) })
                         }
-                        className="h-1 w-full cursor-pointer accent-[#FFD300] disabled:opacity-40"
+                        className="h-1 w-full cursor-pointer accent-brand disabled:opacity-40"
                       />
                     </div>
 
@@ -1258,7 +1202,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                         }}
                         className={`flex-1 rounded py-1 transition disabled:opacity-40 ${
                           ch.solo
-                            ? 'bg-[#FFD300] text-black shadow'
+                            ? 'bg-brand text-black shadow'
                             : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-white'
                         }`}
                         title="Solo (ascolta solo questa traccia)"
@@ -1270,7 +1214,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     {/* Status pills (DSP / GATE / Dry) */}
                     <div className="mt-2 flex min-h-[16px] flex-wrap items-center justify-center gap-1 text-[9px] font-bold">
                       {hasMacroActive && (
-                        <span className="rounded bg-[#FFD300]/15 px-1.5 py-0.5 text-[#FFD300]">
+                        <span className="rounded bg-brand/15 px-1.5 py-0.5 text-brand">
                           FX
                         </span>
                       )}
@@ -1301,13 +1245,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
               })}
             </div>
 
-            {/* 3 BOTTOM STUDIO CARDS (exact 3-card layout from MixerRoadmapPreview, now 100% live!) */}
+            {/* Effetti ed esportazione */}
             <div className="mt-6 grid gap-3 lg:grid-cols-3">
               {/* Card 1: 3 Macro-Manopole Umane per il canale selezionato */}
-              <div className="rounded-xl border border-zinc-800 bg-[#141414] p-4">
+              <div className="rounded-xl border border-zinc-800 bg-surface p-4">
                 <div className="flex items-center justify-between">
-                  <p className="flex items-center gap-1.5 text-xs font-bold text-[#FFD300]">
-                    <Sparkles className="h-3.5 w-3.5" /> 3 Macro-Manopole —{' '}
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-brand">
+                    <Sparkles className="h-3.5 w-3.5" /> Suono ·{' '}
                     <span className={selectedChannelMeta.color}>{selectedChannelMeta.name}</span>
                   </p>
                   {activeSession && (
@@ -1328,14 +1272,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  Clicca uno strumento qui sopra per regolarlo (motore Spotify Pedalboard). <Info topic="channel" />
+                  Seleziona un canale per regolarne il suono. <Info topic="channel" />
                 </p>
 
                 <div className="mt-3 space-y-2.5 text-xs">
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span className="font-semibold text-zinc-300">Corpo / Calore <Info topic="warmth" /></span>
-                      <span className="font-mono font-bold text-[#FFD300]">
+                      <span className="font-mono font-bold text-brand">
                         {Math.round(selectedChannelState.warmth)}%
                       </span>
                     </div>
@@ -1349,14 +1293,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       onChange={(e) =>
                         updateChannel(selectedStem, { warmth: Number(e.target.value) })
                       }
-                      className="w-full accent-[#FFD300] disabled:opacity-40"
+                      className="w-full accent-brand disabled:opacity-40"
                     />
                   </div>
 
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span className="font-semibold text-zinc-300">Spinta / Presenza <Info topic="punch" /></span>
-                      <span className="font-mono font-bold text-[#FFD300]">
+                      <span className="font-mono font-bold text-brand">
                         {Math.round(selectedChannelState.punch)}%
                       </span>
                     </div>
@@ -1370,14 +1314,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       onChange={(e) =>
                         updateChannel(selectedStem, { punch: Number(e.target.value) })
                       }
-                      className="w-full accent-[#FFD300] disabled:opacity-40"
+                      className="w-full accent-brand disabled:opacity-40"
                     />
                   </div>
 
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span className="font-semibold text-zinc-300">Spazio / Ambiente <Info topic="space" /></span>
-                      <span className="font-mono font-bold text-[#FFD300]">
+                      <span className="font-mono font-bold text-brand">
                         {Math.round(selectedChannelState.space)}%
                       </span>
                     </div>
@@ -1391,7 +1335,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       onChange={(e) =>
                         updateChannel(selectedStem, { space: Number(e.target.value) })
                       }
-                      className="w-full accent-[#FFD300] disabled:opacity-40"
+                      className="w-full accent-brand disabled:opacity-40"
                     />
                     {/* 3 Tipi di Riverbero: Stanza / Sala / Chiesa */}
                     <div className="mt-1.5 flex items-center gap-1">
@@ -1410,8 +1354,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                             onClick={() => updateChannel(selectedStem, { reverb_type: rv.id })}
                             className={`flex-1 rounded-md border py-1 text-[10px] font-bold transition disabled:opacity-40 ${
                               activeRev
-                                ? 'border-[#FFD300] bg-[#FFD300] text-black'
-                                : 'border-zinc-800 bg-[#1A1A1A] text-zinc-400 hover:text-white'
+                                ? 'border-brand bg-brand text-black'
+                                : 'border-zinc-800 bg-surface text-zinc-400 hover:text-white'
                             }`}
                           >
                             {rv.label}
@@ -1487,21 +1431,19 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </div>
               </div>
 
-              {/* Card 2: Asciuga Rimbombo Sala Prove (AI De-Reverb + Room Cleanup) */}
-              <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#141414] p-4">
+              {/* Card 2: Pulizia della sala (AI De-Reverb + Room Cleanup) */}
+              <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-surface p-4">
                 <div>
-                  <p className="flex items-center gap-1.5 text-xs font-bold text-[#FFD300]">
-                    <Wind className="h-3.5 w-3.5" /> Asciuga Rimbombo Sala Prove <Info topic="dry" />
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-brand">
+                    <Wind className="h-3.5 w-3.5" /> Pulizia della sala <Info topic="dry" />
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-400">
-                    Pulisce l&apos;eco delle stanze e il fruscio da telefono con{' '}
-                    <strong className="text-zinc-200">Mel-Band RoFormer De-Reverb</strong> + Noise
-                    Gate automatico.
+                    Attenua il rumore nelle pause e riduci il riverbero. Usa il confronto A/B per ascoltare la differenza.
                   </p>
 
-                  <label className="mt-3 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-[#1A1A1A] px-3 py-2 text-[11px]">
+                  <label className="mt-3 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-surface px-3 py-2 text-[11px]">
                     <span className="font-semibold text-zinc-200">
-                      Noise Gate &amp; Filtro Anti-Rimbombo
+                      Riduci rumore e rimbombo
                     </span>
                     <input
                       type="checkbox"
@@ -1513,7 +1455,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                           room_cleanup: e.target.checked,
                         }))
                       }
-                      className="h-4 w-4 accent-[#FFD300]"
+                      className="h-4 w-4 accent-brand"
                     />
                   </label>
 
@@ -1521,7 +1463,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-emerald-500/40 bg-emerald-950/35 px-3 py-2 text-[11px]">
                       <div>
                         <span className="block font-bold text-emerald-300">
-                          AI De-Reverb Globale (ON / OFF)
+                          Riduci il riverbero su tutte le tracce
                         </span>
                         {avgDereverbPct !== null && (
                           <span className="text-[10px] text-emerald-400/80">
@@ -1541,7 +1483,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   )}
 
                   {activeSession && activeSession.dereverbed_stems?.[selectedStem] && (
-                    <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-[#1A1A1A] px-3 py-1.5 text-[11px]">
+                    <label className="mt-2 flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-surface px-3 py-1.5 text-[11px]">
                       <span className="font-semibold text-zinc-300">
                         De-Reverb su {selectedChannelMeta.name}
                         {typeof activeSession.dereverb_stats?.[selectedStem] === 'number' && (
@@ -1569,7 +1511,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   <button
                     disabled={!activeSession || isJobRunning}
                     onClick={handleTriggerDereverb}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#FFD300]/50 bg-[#FFD300]/10 px-3 py-2 text-xs font-bold text-[#FFD300] transition hover:bg-[#FFD300]/20 disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-brand/50 bg-brand/10 px-3 py-2 text-xs font-bold text-brand transition hover:bg-brand/20 disabled:opacity-40"
                   >
                     <Wand2 className="h-3.5 w-3.5" />
                     {hasAnyDereverb ? 'Ripeti' : 'Applica'} De-Reverb · {(tierOverride === 'auto' ? sysInfo?.tier : tierOverride) === 'studio' ? 'AI' : 'DSP'}
@@ -1586,7 +1528,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       </>
                     ) : (
                       <>
-                        <Waves className="h-3.5 w-3.5 text-[#FFD300]" /> Anteprima Master Pedalboard (-14 LUFS)
+                        <Waves className="h-3.5 w-3.5 text-brand" /> Anteprima del mix (-14 LUFS)
                       </>
                     )}
                   </button>
@@ -1608,20 +1550,19 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </div>
               </div>
 
-              {/* Card 3: Export Mix, Minus-One & Stems ZIP (-14 LUFS) */}
-              <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-[#141414] p-4">
+              {/* Card 3: Export Mix, Minus-One & Tracce ZIP (-14 LUFS) */}
+              <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-surface p-4">
                 <div>
                   <div className="flex items-center justify-between">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-[#FFD300]">
-                      <Download className="h-3.5 w-3.5" /> Export Mix &amp; Minus-One <Info topic="mixExport" />
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-brand">
+                      <Download className="h-3.5 w-3.5" /> Esporta audio <Info topic="mixExport" />
                     </p>
                     <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                       {mixerState.target_lufs} LUFS
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-zinc-400">
-                    Normalizzazione anti-clipping automatica. Esporta il brano finito, una base senza
-                    il tuo strumento o le 6 tracce separate.
+                    Scegli il formato. Per creare una base Minus-One seleziona lo strumento da escludere.
                   </p>
 
                   {/* Format selector */}
@@ -1632,8 +1573,8 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                         onClick={() => setExportFormat(fmt)}
                         className={`flex-1 rounded-lg border py-1 text-[11px] font-bold uppercase transition ${
                           exportFormat === fmt
-                            ? 'border-[#FFD300] bg-[#FFD300] text-black'
-                            : 'border-zinc-800 bg-[#1A1A1A] text-zinc-400 hover:text-white'
+                            ? 'border-brand bg-brand text-black'
+                            : 'border-zinc-800 bg-surface text-zinc-400 hover:text-white'
                         }`}
                       >
                         {fmt}
@@ -1644,11 +1585,11 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   <label className="mt-3 flex items-center gap-2 text-xs text-zinc-200">
                     <input
                       type="checkbox"
-                      className="accent-[#FFD300]"
+                      className="accent-brand"
                       checked={rawStems}
                       onChange={(e) => setRawStems(e.target.checked)}
                     />
-                    Stem singoli e ZIP senza effetti
+                    Tracce singole e ZIP senza effetti
                   </label>
                   {rawStems && (
                     <p className="mt-1 text-[11px] text-zinc-400">
@@ -1662,7 +1603,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                       value={minusOneStem}
                       onChange={(e) => setMinusOneStem(e.target.value as ChannelMeta['key'])}
                       disabled={!activeSession}
-                      className="flex-1 rounded-lg border border-zinc-700 bg-[#1A1A1A] px-2 py-1.5 text-[11px] text-white focus:border-[#FFD300] focus:outline-none disabled:opacity-40"
+                      className="flex-1 rounded-lg border border-zinc-700 bg-surface px-2 py-1.5 text-[11px] text-white focus:border-brand focus:outline-none disabled:opacity-40"
                     >
                       {CHANNELS.map((c) => (
                         <option key={c.key} value={c.key}>
@@ -1673,7 +1614,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                     <button
                       disabled={!activeSession || exportingMode !== null}
                       onClick={() => handleExport('minus_one')}
-                      className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-bold text-white hover:border-[#FFD300] hover:text-[#FFD300] disabled:opacity-40"
+                      className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-bold text-white hover:border-brand hover:text-brand disabled:opacity-40"
                     >
                       {exportingMode === 'minus_one' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1688,26 +1629,26 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   <button
                     disabled={!activeSession || exportingMode !== null}
                     onClick={() => handleExport('mix')}
-                    className="flex items-center justify-center gap-1.5 rounded-lg bg-[#FFD300] py-2 text-xs font-black text-black hover:bg-[#FFE344] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-lg bg-brand py-2 text-xs font-black text-black hover:bg-highlight disabled:opacity-40"
                   >
                     {exportingMode === 'mix' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Download className="h-3.5 w-3.5" />
                     )}
-                    Mix Completo
+                    Mix completo
                   </button>
                   <button
                     disabled={!activeSession || exportingMode !== null}
                     onClick={() => handleExport('stems_zip')}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 py-2 text-xs font-bold text-zinc-200 hover:border-[#FFD300] hover:text-[#FFD300] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 py-2 text-xs font-bold text-zinc-200 hover:border-brand hover:text-brand disabled:opacity-40"
                   >
                     {exportingMode === 'stems_zip' ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Download className="h-3.5 w-3.5" />
                     )}
-                    Stems ZIP
+                    Tracce ZIP
                   </button>
                 </div>
               </div>
@@ -1717,13 +1658,13 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
         {/* BOTTOM REAL-TIME MULTI-TRACK TRANSPORT BAR */}
         {activeSession && (
-          <div className="border-t border-zinc-800 bg-[#181818] px-5 py-3">
+          <div className="border-t border-zinc-800 bg-surface px-5 py-3">
             <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4">
               <Info topic="player" />
               <button
                 disabled={!player.isReady}
                 onClick={player.togglePlay}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFD300] text-black shadow-lg transition hover:bg-[#FFE344] disabled:opacity-40"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-black shadow-lg transition hover:bg-highlight disabled:opacity-40"
                 title="Riproduci / Pausa mix real-time (Spazio / K)"
               >
                 {player.isPlaying ? (
@@ -1737,7 +1678,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 <div className="mb-1 flex justify-between font-mono text-[11px] text-zinc-400">
                   <span>{formatTime(player.currentTime)}</span>
                   <span className="font-sans text-[11px] font-bold text-zinc-300">
-                    {bypassCompare ? 'ASCOLTO: ORIGINALE GREZZO' : 'ASCOLTO: MINI-MIXER LIVE (6 STEM)'}
+                    {bypassCompare ? 'Registrazione originale' : 'Mix in tempo reale'}
                   </span>
                   <span>{formatTime(player.duration)}</span>
                 </div>
@@ -1749,7 +1690,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   disabled={!player.isReady}
                   value={player.currentTime}
                   onChange={(e) => player.seek(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer accent-[#FFD300]"
+                  className="h-1.5 w-full cursor-pointer accent-brand"
                 />
               </div>
 
@@ -1760,7 +1701,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:opacity-40 ${
                   bypassCompare
                     ? 'border-amber-400 bg-amber-400/20 text-amber-300'
-                    : 'border-zinc-700 bg-[#111] text-zinc-300 hover:border-[#FFD300] hover:text-[#FFD300]'
+                    : 'border-zinc-700 bg-canvas text-zinc-300 hover:border-brand hover:text-brand'
                 }`}
                 title="Confronta istantaneamente il tuo mix con la registrazione originale"
               >
@@ -1796,7 +1737,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                   step={0.05}
                   value={Math.min(1, player.masterVolume)}
                   onChange={(e) => handleMixerVolumeChange(Number(e.target.value))}
-                  className="w-20 accent-[#FFD300]"
+                  className="w-20 accent-brand"
                   title="Volume ascolto cuffie/casse (↑/↓ ±5%)"
                 />
                 <span className="w-8 text-right font-mono text-[10px] text-zinc-400">
@@ -1808,9 +1749,9 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
             </div>
           </div>
         )}
-      </main>
+      </>}</main>
       {shortcutHud && (
-        <div className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[#FFD300]/50 bg-black/85 px-4 py-1.5 font-mono text-xs font-bold text-[#FFD300] shadow-2xl backdrop-blur">
+        <div className="pointer-events-none fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full border border-brand/50 bg-black/85 px-4 py-1.5 font-mono text-xs font-bold text-brand shadow-2xl backdrop-blur">
           {shortcutHud}
         </div>
       )}

@@ -33,10 +33,10 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
         className={`inline-flex flex-col items-center rounded-lg border px-2 py-1.5 ${
           lightMode
             ? 'border-stone-300 bg-white text-stone-900'
-            : 'border-zinc-700/80 bg-[#181818] text-zinc-100'
+            : 'border-zinc-700/80 bg-surface text-zinc-100'
         }`}
       >
-        <span className={`mb-1 text-xs font-bold ${lightMode ? 'text-red-700' : 'text-[#FFD300]'}`}>
+        <span className={`mb-1 text-xs font-bold ${lightMode ? 'text-red-700' : 'text-brand'}`}>
           {displayLabel}
         </span>
         <svg width={w} height={h} viewBox="0 0 112 58" aria-label={`Piano ${displayLabel}`}>
@@ -50,7 +50,7 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
                 width={15}
                 height={55}
                 rx={2}
-                fill={active ? (lightMode ? '#DC2626' : '#FFD300') : '#F8FAFC'}
+                fill={active ? (lightMode ? '#DC2626' : 'var(--accent)') : '#F8FAFC'}
                 stroke="#3F3F46"
                 strokeWidth={1}
               />
@@ -82,7 +82,7 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
   const w = compact ? 76 : 92;
   const h = compact ? 86 : 102;
   const strokeMain = lightMode ? '#57534E' : '#71717A';
-  const dotFill = lightMode ? '#B91C1C' : '#FFD300';
+  const dotFill = lightMode ? '#B91C1C' : 'var(--accent)';
   const dotText = lightMode ? '#FFFFFF' : '#000000';
 
   return (
@@ -90,10 +90,10 @@ export const ChordDiagram: React.FC<ChordDiagramProps> = ({
       className={`inline-flex flex-col items-center rounded-lg border px-2 py-1.5 ${
         lightMode
           ? 'border-stone-300 bg-white text-stone-900'
-          : 'border-zinc-700/80 bg-[#181818] text-zinc-100'
+          : 'border-zinc-700/80 bg-surface text-zinc-100'
       }`}
     >
-      <span className={`mb-0.5 text-xs font-bold ${lightMode ? 'text-red-700' : 'text-[#FFD300]'}`}>
+      <span className={`mb-0.5 text-xs font-bold ${lightMode ? 'text-red-700' : 'text-brand'}`}>
         {displayLabel}
       </span>
       <svg width={w} height={h} viewBox="0 0 90 96" aria-label={`Guitar ${displayLabel}`}>

@@ -1,4 +1,8 @@
-import { WorkspaceIntro } from './WorkspaceIntro';
+import {Heading} from './WorkspaceIntro';
+import {useContext} from 'react';
+import {analysisSettings,LibraryToggle,StudioContext} from './Studio';
+import {AudioDrop} from './AudioDrop';
+import type {PerformanceTier} from '../types';
 import { BassClef, StaffSymbol, staffLayout } from './BassStaff';
 import { Info } from './Info';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -7,13 +11,11 @@ import {
   AudioLines,
   Check,
   Drum,
-  FileAudio,
   Guitar,
   Headphones,
   LockKeyhole,
   Play,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { usePlayerShortcuts } from '../lib/usePlayerShortcuts';
@@ -39,8 +41,8 @@ const scoreSteps = [
   { key: 'pitch', label: 'Note' },
   { key: 'export', label: 'Salva' },
 ];
-const field = 'w-full rounded-lg border border-zinc-700 bg-[#121212] p-2.5 text-sm text-zinc-100';
-const card = 'min-w-0 rounded-2xl border border-zinc-800 bg-[#131313] p-3.5';
+const field = 'w-full rounded-lg border border-zinc-700 bg-canvas p-2.5 text-sm text-zinc-100';
+const card = 'min-w-0 rounded-2xl border border-zinc-800 bg-surface p-3.5';
 const pitchName = (pitch: number) =>
   ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'][pitch % 12] +
   (Math.floor(pitch / 12) - 1);
@@ -55,6 +57,51 @@ const time = (seconds: number) => {
   );
 };
 const message = (err: unknown) => (err instanceof Error ? err.message : 'Operazione non riuscita');
+
+type ScoreBar = NonNullable<BassScore['rhythm']>['bars'][number];
+
+// Tratti a velocità costante. Ignora il jitter della griglia finché la barra
+// resta entro 35 ms dai battiti rilevati, anche a cavallo di due battute.
+function playbackGrid(bars: ScoreBar[]) {
+  const beats = bars.flatMap((bar) => bar.beats.slice(0, -1));
+  beats.push(bars[bars.length - 1].end);
+  const grid = beats.slice();
+  const segments = [[0, beats.length - 1]];
+  while (segments.length) {
+    const [start, end] = segments.pop()!;
+    const step = (beats[end] - beats[start]) / (end - start);
+    let split = -1;
+    let tolerance = 0.035;
+    for (let i = start + 1; i < end; i++) {
+      const error = Math.abs(beats[i] - (beats[start] + (i - start) * step));
+      if (error > tolerance) {
+        split = i;
+        tolerance = error;
+      }
+    }
+    if (split !== -1) {
+      segments.push([start, split], [split, end]);
+    } else {
+      for (let i = start + 1; i < end; i++) grid[i] = beats[start] + (i - start) * step;
+    }
+  }
+  return grid;
+}
+
+const symbolWidth = 34;
+
+// Le figure brevissime prendono spazio dalle vicine, mai dalle altre battute.
+function eventWidths(bar: ScoreBar, ticks: number, pixels: number) {
+  const widths: number[] = [];
+  let right = pixels;
+  for (let i = bar.events.length - 1; i >= 0; i--) {
+    const ideal = (bar.events[i].offset / ticks) * pixels;
+    const left = Math.max(i * symbolWidth, Math.min(ideal, right - symbolWidth));
+    widths[i] = right - left;
+    right = left;
+  }
+  return widths;
+}
 
 function Measure({
   score,
@@ -72,7 +119,12 @@ function Measure({
   jump: (seconds: number, play?: boolean) => void;
 }) {
   const { bars, meter, ppq } = rhythm;
-  const current = bars.findIndex((b) => now < b.end);
+  const grid = useMemo(() => playbackGrid(bars), [bars]);
+  const nextBeat = grid.findIndex((time) => time > now);
+  const beat = nextBeat < 0 ? grid.length - 2 : Math.max(0, nextBeat - 1);
+  const page = Math.floor(beat / meter);
+  const fraction = (now - grid[beat]) / (grid[beat + 1] - grid[beat]);
+  const cursor = Math.min(1, Math.max(0, ((beat % meter) + fraction) / meter));
   // La nota reale può iniziare prima o dopo la stanghetta quantizzata.
   const cellsByNote = useMemo(() => {
     const cells = score.notes.map(() => [] as { page: number; offset: number; time: number }[]);
@@ -92,7 +144,6 @@ function Measure({
   }, [score, bars, ppq]);
   const cells = cellsByNote[index];
   const playingCell = cells?.reduce((active, cell) => (cell.time <= now ? cell : active), cells[0]);
-  const page = playingCell?.page ?? (current < 0 ? bars.length - 1 : current);
   const tab = score.tabs[tuning];
   const nav = 'rounded bg-zinc-800 px-3 py-1 text-white hover:bg-zinc-700 disabled:opacity-30';
   const width = meter * ppq;
@@ -101,43 +152,32 @@ function Measure({
   const [lines, setLines] = useState(() => (window.innerHeight >= 1050 ? 2 : 1));
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) =>
-      setAvailable(Math.floor(entry.contentRect.width) - 52),
+      setAvailable(Math.floor(entry.contentRect.width) - 50),
     );
     observer.observe(container.current!);
     return () => observer.disconnect();
   }, []);
-  // Distribuisci battute intere senza comprimere i sedicesimi o spezzare le legature.
-  const rows = useMemo(() => {
-    const result: {
-      first: number;
-      size: number;
-      bottom: number;
-      cells: { bar: (typeof bars)[number]; number: number; minWidth: number }[];
-    }[] = [];
-    bars.forEach((bar, number) => {
-      const minWidth = Math.max(
-        300,
-        ...bar.events.map((e) => Math.ceil((width * (e.note === null ? 30 : 34)) / e.length)),
-      );
-      let row = result[result.length - 1];
-      if (!row || row.size + minWidth > available) {
-        row = { first: number, size: 0, bottom: 80, cells: [] };
-        result.push(row);
-      }
-      row.cells.push({ bar, number, minWidth });
-      row.size += minWidth;
-      row.bottom = Math.max(row.bottom, staffLayout(bar, score).bottom);
-    });
-    return result;
-  }, [bars, score, available, width]);
-  const activeRow = rows.findIndex((r) => page < r.first + r.cells.length);
+  // Una sola scala orizzontale per l'intero spartito, ultima riga compresa.
+  const { rows, perRow, barWidth } = useMemo(() => {
+    const slots = bars.reduce((max, bar) => Math.max(max, bar.events.length), meter * 4);
+    const minimum = slots * symbolWidth + 1;
+    const perRow = Math.max(1, Math.floor(available / minimum));
+    const barWidth = Math.max(minimum, available / perRow);
+    const rows = [];
+    for (let first = 0; first < bars.length; first += perRow) {
+      const cells = bars.slice(first, first + perRow).map((bar, i) => ({
+        bar,
+        number: first + i,
+        widths: eventWidths(bar, width, barWidth - 1),
+      }));
+      const bottom = Math.max(...cells.map(({ bar }) => staffLayout(bar, score).bottom));
+      rows.push({ first, cells, bottom });
+    }
+    return { rows, perRow, barWidth };
+  }, [bars, meter, score, available, width]);
+  const activeRow = Math.floor(page / perRow);
   const firstRow = Math.floor(activeRow / lines) * lines;
   const visibleRows = rows.slice(firstRow, firstRow + lines);
-  const activeBar = bars[page];
-  const nextBeat = activeBar.beats.findIndex((t) => t > now);
-  const beat = nextBeat < 0 ? meter - 1 : Math.max(0, nextBeat - 1);
-  const fraction = (now - activeBar.beats[beat]) / (activeBar.beats[beat + 1] - activeBar.beats[beat]);
-  const cursor = Math.min(1, Math.max(0, (beat + fraction) / meter));
   const activeScroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = activeScroll.current;
@@ -167,7 +207,7 @@ function Measure({
             className={nav}
             aria-label="Battuta precedente"
             disabled={!page}
-            onClick={() => jump(bars[page - 1].start)}
+            onClick={() => jump(grid[(page - 1) * meter])}
           >
             ←
           </button>
@@ -178,7 +218,7 @@ function Measure({
             className={nav}
             aria-label="Battuta successiva"
             disabled={page + 1 === bars.length}
-            onClick={() => jump(bars[page + 1].start)}
+            onClick={() => jump(grid[(page + 1) * meter])}
           >
             →
           </button>
@@ -210,25 +250,25 @@ function Measure({
                 className="flex min-w-0 flex-1 overflow-x-auto"
                 ref={row === rows[activeRow] ? activeScroll : null}
               >
-                {row.cells.map(({ bar, number, minWidth }) => (
+                {row.cells.map(({ bar, number, widths }) => (
                   <div
                     key={number}
                     data-bar={number + 1}
                     className="relative shrink-0 border-r border-zinc-500"
-                    style={{ minWidth, flexGrow: minWidth, flexBasis: minWidth }}
+                    style={{ width: barWidth }}
                   >
                     <div
                       className={
                         'flex h-6 text-[11px] ' +
-                        (page === number ? 'bg-[#FFD300]/10 text-[#FFD300]' : 'text-zinc-400')
+                        (page === number ? 'bg-brand/10 text-brand' : 'text-zinc-400')
                       }
                     >
-                      {bar.beats.slice(0, -1).map((t, i) => (
+                      {bar.beats.slice(0, -1).map((_, i) => (
                         <button
                           key={i}
                           style={{ height: 136 + layout.height }}
                           className="flex-1 border-l border-zinc-700 pl-1 text-left align-top hover:text-white"
-                          onClick={() => jump(t)}
+                          onClick={() => jump(grid[number * meter + i])}
                           aria-label={'Battuta ' + (number + 1) + ', movimento ' + (i + 1)}
                         >
                           <span className="block h-full">
@@ -248,10 +288,10 @@ function Measure({
                       className="relative flex bg-[linear-gradient(transparent_13px,#52525b_13px,#52525b_14px,transparent_14px)] bg-[size:100%_28px]"
                     >
                       <div
-                        className="absolute inset-x-0 top-0 bg-[#111]"
+                        className="absolute inset-x-0 top-0 bg-canvas"
                         style={{ height: layout.height }}
                       />
-                      {bar.events.map((e) => {
+                      {bar.events.map((e, eventIndex) => {
                         const i = e.note;
                         const localBeat = Math.floor(e.offset / ppq);
                         const eventTime =
@@ -274,12 +314,12 @@ function Measure({
                             title={title}
                             aria-label={title}
                             aria-current={
-                              page === number && index === i && playingCell?.offset === e.offset
+                              playingCell?.page === number && index === i && playingCell.offset === e.offset
                             }
                             disabled={!note}
                             onClick={() => note && jump(e.tied ? eventTime : note.start, true)}
                             style={{
-                              width: (100 * e.length) / width + '%',
+                              width: widths[eventIndex],
                               height: layout.height + 112,
                             }}
                             className="group relative block shrink-0 text-left hover:enabled:bg-white/5 aria-current:bg-yellow-400/10"
@@ -289,7 +329,7 @@ function Measure({
                               {note ? (
                                 <span
                                   style={{ gridRow: pos ? pos[0] : '1 / -1' }}
-                                  className="w-fit rounded bg-[#111] px-1 font-bold group-aria-current:bg-[#FFD300] group-aria-current:text-black"
+                                  className="w-fit rounded bg-canvas px-1 font-bold group-aria-current:bg-brand group-aria-current:text-black"
                                 >
                                   {e.tied ? '~' : ''}
                                   {pos ? pos[1] : '?'}
@@ -353,7 +393,7 @@ function BassTab({
   return (
     <section
       aria-label="Tablatura basso"
-      className="mb-4 rounded-xl border border-zinc-800 bg-[#111] p-3"
+      className="mb-4 rounded-xl border border-zinc-800 bg-canvas p-3"
     >
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <h4 className="font-bold">
@@ -372,7 +412,7 @@ function BassTab({
           ))}
         </select>
         <a
-          className="ml-auto flex items-center gap-1 font-bold text-[#FFD300] hover:underline"
+          className="ml-auto flex items-center gap-1 font-bold text-brand hover:underline"
           href={`/api/scores/${score.score_id}/tab?tuning=${tuning}`}
           download
         >
@@ -382,7 +422,7 @@ function BassTab({
           <a
             download
             href={`/api/scores/${score.score_id}/musicxml?tuning=${tuning}`}
-            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-3 py-2 font-bold text-black hover:bg-yellow-200"
+            className="flex items-center gap-1 rounded-lg bg-brand px-3 py-2 font-bold text-black hover:bg-yellow-200"
           >
             <ArrowDownToLine size={14} /> MusicXML · MuseScore
           </a>
@@ -391,7 +431,7 @@ function BassTab({
           <a
             download
             href={`/api/scores/${score.score_id}/gp5?tuning=${tuning}`}
-            className="flex items-center gap-1 rounded-lg bg-[#FFD300] px-3 py-2 font-bold text-black hover:bg-yellow-200"
+            className="flex items-center gap-1 rounded-lg bg-brand px-3 py-2 font-bold text-black hover:bg-yellow-200"
           >
             <ArrowDownToLine size={14} /> Guitar Pro (.gp5)
           </a>
@@ -443,7 +483,7 @@ function BassTab({
                     <span
                       style={{ gridRow: pos ? pos[0] : '1 / -1' }}
                       className={
-                        'rounded bg-[#111] px-1 font-bold group-aria-current:bg-[#FFD300] group-aria-current:text-black ' +
+                        'rounded bg-canvas px-1 font-bold group-aria-current:bg-brand group-aria-current:text-black ' +
                         (pos ? 'text-white' : 'text-amber-400')
                       }
                     >
@@ -499,6 +539,8 @@ function BassPlayer({
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [fullSong, setFullSong] = useState(false);
+  const [focus, setFocus] = useState(6);
+  const [focusFailed, setFocusFailed] = useState(false);
   const [localSong, setLocalSong] = useState('');
   useEffect(
     () => () => {
@@ -572,7 +614,7 @@ function BassPlayer({
           onClick={() => jump(note.start, true)}
           className={
             'grid h-10 w-full grid-cols-4 items-center border-t border-zinc-800 px-3 text-left font-mono text-xs tabular-nums hover:bg-white/5 ' +
-            (i === index ? 'bg-[#FFD300]/10 text-[#FFD300]' : 'text-zinc-300')
+            (i === index ? 'bg-brand/10 text-brand' : 'text-zinc-300')
           }
         >
           <span className="flex items-center gap-2 font-bold">
@@ -587,7 +629,8 @@ function BassPlayer({
     [score, index, jump],
   );
   const base = '/api/scores/' + score.score_id;
-  const song = score.has_mix ? base + '/mix' : localSong;
+  const mixUrl = (db: number) => base + '/mix' + (db ? '?focus=true&db='+db : '');
+  const song = score.has_mix ? mixUrl(focus) : localSong;
   function switchTrack(url: string, full: boolean) {
     const el = audio.current;
     if (!el) return;
@@ -600,7 +643,7 @@ function BassPlayer({
     el.currentTime = position;
     if (resume)
       el.play().catch((error) => {
-        if (error.name !== 'AbortError') setFailed(true);
+        if (error.name !== 'AbortError' && el.getAttribute('src') === url) setFailed(true);
       });
   }
   const engine = score.separation_engine;
@@ -627,14 +670,14 @@ function BassPlayer({
         <a
           href={base + '/midi'}
           download
-          className="flex items-center gap-2 rounded-lg bg-[#FFD300] px-4 py-2 text-sm font-bold text-black hover:bg-yellow-200"
+          className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-bold text-black hover:bg-yellow-200"
         >
           <ArrowDownToLine size={16} />
           Scarica MIDI
         </a>{' '}
         <Info topic="midi" />
       </div>
-      <div className="my-4 rounded-xl border border-zinc-800 bg-[#111] p-3">
+      <div className="my-4 rounded-xl border border-zinc-800 bg-canvas p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
           <div className="flex flex-wrap items-center gap-2">
             <Headphones size={14} />
@@ -655,9 +698,16 @@ function BassPlayer({
               'Traccia di basso'
             )}
             <Info topic="player" />
+            {score.has_mix && fullSong && (
+              <InstrumentFocus instrument="basso" value={focus} onChange={db=>{
+                setFocusFailed(false);
+                setFocus(db);
+                switchTrack(mixUrl(db),true);
+              }}/>
+            )}
             {!score.has_mix && (
               <label
-                className="cursor-pointer text-[#FFD300] hover:underline focus-within:underline"
+                className="cursor-pointer text-brand hover:underline focus-within:underline"
                 title="Scegli la stessa versione del brano. Rimane disponibile finché questa trascrizione è aperta."
               >
                 {localSong ? 'Cambia brano' : 'Apri brano intero'}
@@ -677,7 +727,7 @@ function BassPlayer({
               </label>
             )}
           </div>
-          <span className="font-mono text-[#FFD300]">
+          <span className="font-mono text-brand">
             {time(now)} · {index < 0 ? '—' : pitchName(score.notes[index].pitch)}
           </span>
         </div>
@@ -688,7 +738,13 @@ function BassPlayer({
             preload="metadata"
             className="h-10 min-w-0 flex-1 [color-scheme:dark]"
             src={base + '/audio'}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (fullSong && score.has_mix && focus) {
+                setFocus(0);
+                setFocusFailed(true);
+                switchTrack(mixUrl(0), true);
+              } else setFailed(true);
+            }}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
@@ -712,6 +768,11 @@ function BassPlayer({
             ))}
           </select>
         </div>
+        {focusFailed && fullSong && !failed && (
+          <p role="status" className="mt-2 text-xs text-amber-300">
+            Focus basso non disponibile. Ascolto del mix originale.
+          </p>
+        )}
         {failed && (
           <p role="alert" className="text-sm text-red-300">
             Audio non disponibile.
@@ -731,7 +792,7 @@ function BassPlayer({
                   onClick={() => jump(n.start, true)}
                   className={
                     'absolute h-1.5 min-w-1 rounded-sm ' +
-                    (now >= n.start && now < n.end ? 'bg-white' : 'bg-[#FFD300]/80 hover:bg-yellow-100')
+                    (now >= n.start && now < n.end ? 'bg-white' : 'bg-brand/80 hover:bg-yellow-100')
                   }
                   style={{
                     left: (n.start - start) * 10 + '%',
@@ -778,8 +839,9 @@ type Props = {
 };
 export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
   const [source, setSource] = useState<(typeof sources)[number][0]>('mix');
-  const [neural, setNeural] = useState(true);
-  const [tier, setTier] = useState('auto');
+  const {prefs,update}=useContext(StudioContext);
+  const {scoreTier:tier,neural}=analysisSettings(prefs);
+  const [upload,setUpload]=useState<number|null>(null);
   const [inputs, setInputs] = useState<{ mix?: File; bass?: File }>({});
   const file = source === 'mixer' ? null : inputs[source];
   const [session, setSession] = useState('');
@@ -869,11 +931,15 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
     setJob(null);
     setScore(null);
     try {
-      setJobId((await api.transcribeBass(body)).job_id);
+      const uploading = body.has('file');
+      if (uploading) setUpload(0);
+      const result = await api.transcribeBass(body, uploading ? setUpload : () => {});
+      setJobId(result.job_id);
     } catch (e) {
       setError(message(e));
     } finally {
       setSending(false);
+      setUpload(null);
     }
   }
   async function remove(item: ScoreSummary) {
@@ -888,23 +954,23 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
   }
   if (!active) return null;
   return (
-    <section className="min-w-0 flex-1 overflow-y-auto bg-[#121212] text-zinc-100 md:overflow-hidden">
-      <div className="md:flex md:h-full">
-        <aside className="min-w-0 space-y-4 border-r border-zinc-800 bg-[#171717] p-4 md:w-80 md:shrink-0 md:overflow-y-auto lg:w-96">
-          <h2 className="text-2xl font-black">Spartiti &amp; Tab</h2>
-          <p className="mt-1 text-sm text-zinc-400">Basso · Spartito, tablatura e MIDI</p>
+    <section className={score?'editor':'landing'}>
+        {score&&<LibraryToggle module="scores" title={score.title} busy={busy}/>}
+      <aside className="workspace-body space-y-4 overflow-y-auto p-4">
+          <Heading id="scores"/>
+          <div className="score-tools">
           <div className="grid grid-cols-3 gap-1.5">
             {instruments.map(([name, Icon], i) => (
               <button
                 key={name}
                 disabled={i !== 0}
                 aria-pressed={i === 0}
-                onClick={() => document.getElementById('score-input')?.focus()}
+                onClick={() => document.querySelector<HTMLElement>('.score-tools :is(.drop-target,#score-input)')?.focus()}
                 className={
                   'flex flex-col items-center gap-1 rounded-xl border py-2 text-xs font-semibold ' +
                   (i === 0
-                    ? 'border-[#FFD300] bg-[#FFD300]/10 text-[#FFD300]'
-                    : 'cursor-not-allowed border-zinc-800 bg-[#191919] text-zinc-500')
+                    ? 'border-brand bg-brand/10 text-brand'
+                    : 'cursor-not-allowed border-zinc-800 bg-surface text-zinc-500')
                 }
               >
                 <span className="flex items-center gap-1.5">
@@ -920,7 +986,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
               Sorgente audio <Info topic="source" />
             </h3>
             <fieldset disabled={busy} className="min-w-0 space-y-4">
-              <div className="flex rounded-lg bg-black/40 p-1">
+              <div className="source-tabs flex rounded-lg bg-black/40 p-1" style={{'--slot':sources.findIndex(([id])=>id===source)} as React.CSSProperties}>
                 {sources.map(([id, label]) => (
                   <button
                     key={id}
@@ -962,42 +1028,8 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                   )}
                 </>
               ) : (
-                <label
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (!busy && e.dataTransfer.files[0])
-                      setInputs({ ...inputs, [source]: e.dataTransfer.files[0] });
-                  }}
-                  className={
-                    'flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl border-2 border-dashed p-4 text-center text-xs hover:border-[#FFD300] focus-within:border-[#FFD300] ' +
-                    (file
-                      ? 'border-emerald-500/60 bg-emerald-950/20 text-emerald-400'
-                      : 'border-zinc-700 bg-[#121212] text-zinc-300')
-                  }
-                >
-                  <input
-                    key={source}
-                    type="file"
-                    id="score-input"
-                    className="sr-only"
-                    accept=".wav,.mp3,.flac,.m4a,.mp4,.ogg,.aac,.wma,.aiff"
-                    onChange={(e) => setInputs({ ...inputs, [source]: e.target.files?.[0] })}
-                  />
-                  {file ? (
-                    <FileAudio className="text-[#FFD300]" />
-                  ) : (
-                    <Upload className="text-[#FFD300]" />
-                  )}
-                  <strong className="max-w-full truncate" title={file?.name}>
-                    {file?.name || 'Trascina o seleziona un file'}
-                  </strong>
-                  <span className="text-xs text-zinc-500">
-                    {file
-                      ? (file.size / 1048576).toFixed(1) + ' MB · Cambia file'
-                      : 'WAV, MP3, FLAC, M4A e altri'}
-                  </span>
-                </label>
+                <AudioDrop key={source} file={file} disabled={busy} progress={upload}
+                  change={f=>{setError('');setInputs(old=>({...old,[source]:f??undefined}))}}/>
               )}
               {source === 'mix' ? (
                 <div>
@@ -1006,9 +1038,9 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                   </label>{' '}
                   <Info topic="tier" />
                   <select
-                    id="score-tier"
+                    id="score-tier" title={!prefs.advanced?"Attiva le impostazioni avanzate per scegliere il modello":undefined} disabled={!prefs.advanced}
                     value={tier}
-                    onChange={(e) => setTier(e.target.value)}
+                    onChange={(e) => update({scoreTier:e.target.value as PerformanceTier|"auto"})}
                     className={field}
                   >
                     <option value="auto">Auto · {sysInfo?.tier.toUpperCase() || 'Consigliato'}</option>
@@ -1034,9 +1066,9 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                 <label className="text-sm">
                   <input
                     type="checkbox"
-                    className="accent-[#FFD300]"
-                    checked={neural}
-                    onChange={(e) => setNeural(e.target.checked)}
+                    className="accent-brand"
+                    disabled={!prefs.advanced} checked={neural}
+                    onChange={(e) => update({neural:e.target.checked})}
                   />{' '}
                   Beat This! · Ritmo e battute
                 </label>{' '}
@@ -1061,7 +1093,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                 <button
                   onClick={() => submit()}
                   disabled={source === 'mixer' ? !session : !file}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#FFD300] py-3 text-sm font-black text-black shadow-lg transition hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-black text-black shadow-lg transition hover:bg-highlight disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <AudioLines size={17} /> Trascrivi basso
                 </button>
@@ -1081,7 +1113,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
               </p>
             )}
           </div>
-          <div className={card}>
+          </div><div className={card}>
             <h3 className="mb-3 text-sm font-bold">
               Trascrizioni salvate <Info topic="saved" />
             </h3>
@@ -1111,7 +1143,7 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                       .then(setScore)
                       .catch((e) => setError(message(e)));
                   }}
-                  className="min-w-0 flex-1 text-left text-sm hover:text-[#FFD300]"
+                  className="min-w-0 flex-1 text-left text-sm hover:text-brand"
                 >
                   <span className="block truncate">{item.title}</span>
                   <span className="text-xs text-zinc-500">
@@ -1136,38 +1168,17 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
               <BassPlayer key={score.score_id} score={score} active={active} shortcuts={shortcuts} />
             </div>
           ) : (
-            <WorkspaceIntro
-              title="Spartiti & Tab"
-              instruction={
-                busy
-                  ? 'Analisi del basso in corso. Puoi seguirne i progressi nella barra laterale.'
-                  : (source === 'mixer' ? !!session : !!file)
-                    ? 'Premi «Trascrivi basso» per creare la tablatura. Per una lettura più precisa, usa una traccia con una nota alla volta.'
-                    : 'Carica un brano, una traccia di solo basso o scegli una sessione del Mixer. Puoi anche riaprire una trascrizione salvata.'
-              }
-              steps={[
-                [
-                  'Traccia di basso',
-                  source === 'mix'
-                    ? 'Il programma separa il basso dal brano. Se hai già la traccia, scegli «Basso isolato» per saltare questo passaggio.'
-                    : 'La traccia viene analizzata direttamente. Il risultato è più affidabile quando suona una nota alla volta.',
-                  'source',
-                ],
-                [
-                  'Spartito e TAB',
-                  'La TAB indica corda e tasto. Se il programma riconosce il ritmo, sopra la TAB trovi anche lo spartito in chiave di basso.',
-                  'beat',
-                ],
-                [
-                  'Ascolta e salva',
-                  'Clicca una nota per ascoltarla. Salva la TAB come testo, le note in MIDI o lo spartito in MusicXML per MuseScore.',
-                  'staff',
-                ],
-              ]}
-            />
+            null
           )}
         </main>
-      </div>
     </section>
   );
+}
+
+function InstrumentFocus({instrument,value,onChange}:{instrument:string;value:number;onChange:(db:number)=>void}){
+  return <label className="flex items-center gap-2"><AudioLines size={15}/> Focus {instrument}
+    <select value={value} onChange={e=>onChange(Number(e.target.value))}>
+      {[0,3,6,9,12].map(db=><option key={db} value={db}>{db?'+'+db+' dB':'Disattivato'}</option>)}
+    </select>
+  </label>
 }

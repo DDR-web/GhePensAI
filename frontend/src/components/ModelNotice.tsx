@@ -7,11 +7,13 @@ export function ModelNotice({
   tier,
   dereverb = false,
   asr = 'whisper',
+  neural = true,
 }: {
   operation: 'mixer' | 'songbook' | 'mix' | 'dereverb' | 'rhythm';
   tier: string;
   dereverb?: boolean;
   asr?: string;
+  neural?: boolean;
 }) {
   const [models, setModels] = useState<ModelItem[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -19,7 +21,7 @@ export function ModelNotice({
     let live = true;
     const refresh = () =>
       api
-        .modelPlan(operation, tier, dereverb, asr)
+        .modelPlan(operation, tier, dereverb, asr, neural)
         .then((data) => {
           if (live) {
             setModels(data.models);
@@ -36,7 +38,7 @@ export function ModelNotice({
       live = false;
       window.removeEventListener('models-changed', refresh);
     };
-  }, [operation, tier, dereverb, asr]);
+  }, [operation, tier, dereverb, asr, neural]);
 
   const missing = models?.filter((m) => !m.downloaded) ?? [];
   return (

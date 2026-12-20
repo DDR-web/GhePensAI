@@ -2,7 +2,27 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info as Icon } from 'lucide-react';
 
-const tips = {
+export const tips = {
+  studio: [
+    'GhePensAI Studio',
+    'Una prova registrata con la band può diventare una base per esercitarti, un canzoniere sincronizzato o uno spartito per basso. Puoi usare i tre moduli anche separatamente.',
+    'L’audio resta sul tuo computer. La connessione serve per scaricare modelli, cercare aggiornamenti o recuperare testi online su richiesta.',
+  ],
+  songbook: [
+    'Canzoniere AI',
+    'La voce isolata serve a trascrivere le parole e a stimare quando vengono cantate. Il programma analizza ritmo e accordi della base e li allinea al testo.',
+    'Correggi strofe e ritornelli, scegli i diagrammi per chitarra o piano ed esporta in PDF, Markdown o ChordPro. Con Scaletta PDF puoi riunire più brani.',
+  ],
+  scores: [
+    'Spartiti & Tab · Basso',
+    'Parti dal brano intero, da un basso isolato senza effetti o dal Mixer. Il programma riconosce le note e le allinea al ritmo.',
+    'Leggi pentagramma e tablatura in Standard, Drop D o Mi♭. Esporta in testo, MIDI, MusicXML o Guitar Pro 5.1.',
+  ],
+  separation: [
+    'Separazione in sei tracce',
+    'BS-RoFormer SW è il modello ad alta precisione del profilo STUDIO. Separa le sei tracce del Mixer e isola il basso per lo spartito.',
+    'HTDemucs 6s è l’alternativa più leggera del profilo PORTABLE, utile anche senza una scheda video potente.',
+  ],
   staff: [
     'Pentagramma e MusicXML',
     'Il pentagramma indica quale nota suonare e la TAB suggerisce dove prenderla. Clicca la nota per ascoltarla. Per stamparla, apri il file MusicXML in MuseScore.',
@@ -19,9 +39,9 @@ const tips = {
     'Il confronto cambia la sorgente di ascolto. Le regolazioni dei canali restano memorizzate nella sessione.',
   ],
   stems: [
-    'Mix, voce e base',
-    'Ascolta il mix per sentire il brano intero, la voce per capire le parole o la base per cantare tu.',
-    'Il modello stima quanto di ogni suono appartiene alla voce e quanto agli strumenti. Cori e riverbero possono restare in entrambe le tracce.',
+    'Voce e accompagnamento',
+    'Mel-Band RoFormer separa la voce dagli strumenti per creare il Canzoniere nel profilo STUDIO.',
+    'Kim_Vocal_2.onnx fa lo stesso lavoro nel profilo PORTABLE, anche senza una scheda video dedicata.',
   ],
   diagrams: [
     'Diagrammi',
@@ -40,8 +60,8 @@ const tips = {
   ],
   tier: [
     'Profilo AI',
-    'Lascia Auto se hai dubbi. Scegli PORTABLE per ridurre l’uso di memoria. Puoi provare STUDIO su un portatile, ma l’analisi può richiedere più tempo.',
-    'Auto suggerisce STUDIO da 7,5 GB di memoria video. Il profilo cambia i modelli di separazione. Il rilevamento delle note del basso usa la CPU in entrambi i casi.',
+    'Per scegliere il modello attiva le impostazioni avanzate. Scegli PORTABLE per ridurre l’uso di memoria. Puoi provare STUDIO su un portatile, ma l’analisi può richiedere più tempo.',
+    'Auto sceglie STUDIO su Apple MPS o con almeno 7,5 GB di memoria video ROCm o CUDA. Il profilo cambia i modelli di separazione. Il rilevamento delle note del basso usa la CPU in entrambi i casi.',
   ],
   models: [
     'Modelli locali',
@@ -59,9 +79,9 @@ const tips = {
     'La barra principale segue le fasi del lavoro. Quella di download conta i dati ricevuti. Il programma controlla le richieste di arresto tra una fase e l’altra e durante l’analisi delle note.',
   ],
   mixer: [
-    'Tracce separate',
-    'Carica un brano per regolare voce, chitarra, basso, batteria, tastiere e altri suoni.',
-    'Il separatore stima sei tracce, dette stem. Parte di uno strumento può rimanere in un altro canale, soprattutto nelle registrazioni dal vivo.',
+    'Sala Prove Mini-Mixer',
+    'Carica una registrazione per separare voce, batteria, basso, chitarra, piano e altri suoni. Regola i volumi, attenua il rumore nelle pause e riduci il riverbero della stanza.',
+    'Silenzia il tuo strumento per esercitarti. Esporta la base Minus-One, il mix completo o le singole tracce in WAV o in un archivio ZIP.',
   ],
   preset: [
     'Preset',
@@ -109,9 +129,9 @@ const tips = {
     'Con Auto il modello prova a riconoscere la lingua dalla voce. Il profilo milanese usa il riconoscimento italiano con suggerimenti di vocabolario.',
   ],
   asr: [
-    'Riconoscimento della voce',
-    'Inizia con Whisper. Se perde dei versi, prova Qwen sullo stesso brano e confronta i risultati.',
-    'Whisper separa le frasi divise da lunghe pause e conserva il tempo di partenza di ogni frase. Se fornisci il testo, Qwen può cercare direttamente i tempi delle parole nelle lingue supportate.',
+    'Trascrizione del cantato',
+    'Whisper large-v3-turbo è il motore predefinito. Riconosce le parole e ne stima inizio e fine su NVIDIA (CUDA), AMD compatibili (CTranslate2 per ROCm) e Apple Silicon (MLX). Senza accelerazione disponibile usa la CPU.',
+    'STUDIO e PORTABLE usano entrambi Whisper. Puoi cambiare il motore nelle impostazioni avanzate.',
   ],
   glossary: [
     'Glossario di Whisper',
@@ -131,7 +151,7 @@ const tips = {
   chords: [
     'Scelta degli accordi',
     'Apri un accordo, ascolta il passaggio e scegli una proposta o scrivi la tua. In Re/Fa♯ il Fa♯ è la nota più bassa.',
-    'BTC confronta le frequenze della base con diversi accordi e valuta anche quelli vicini nel tempo. La percentuale esprime la preferenza del modello. Due accordi simili possono avere punteggi vicini.',
+    'Neural BTC riconosce gli accordi della base, come Do, Sol e La minore. Il programma li allinea ai battiti rilevati da Beat This!.',
   ],
   transpose: [
     'Tonalità e capotasto',
@@ -165,8 +185,8 @@ const tips = {
   ],
   pitch: [
     'Note del basso',
-    'Usa una traccia con una nota alla volta. Se una nota sembra sbagliata, cliccala e riascolta il passaggio a velocità ridotta.',
-    'pYIN misura quanto spesso si ripete l’onda sonora per stimare la nota. Il filtro controlla se inizia un nuovo suono o se la nota precedente si sta spegnendo. Può confondere due note legate.',
+    'pYIN analizza il segnale audio sul processore (CPU) per stimare l’altezza delle note del basso isolato.',
+    'Funziona meglio con una nota alla volta. Se una nota sembra sbagliata, cliccala per riascoltare il passaggio.',
   ],
   confidence: [
     'Affidabilità della nota',
@@ -175,8 +195,8 @@ const tips = {
   ],
   beat: [
     'Ritmo e battute',
-    'Beat This! cerca i battiti e il primo movimento di ogni battuta. Se la divisione sembra sbagliata, prova con il brano completo, dove si sente la batteria.',
-    'Il programma conta i battiti fra gli accenti per stimare un metro prevalente di 3/4 o 4/4. Se Beat This! è disattivato o la griglia resta incerta, librosa cerca i battiti e li raggruppa a quattro.',
+    'Beat This! riconosce le pulsazioni e l’inizio delle battute. Può usare ROCm, CUDA o MPS.',
+    'Per il basso, se disattivi Beat This! o il ritmo è incerto, la libreria librosa stima il tempo in 4/4.',
   ],
   tab: [
     'Come leggere la TAB',
@@ -234,7 +254,7 @@ export function Info({ topic }: { topic: keyof typeof tips }) {
         type="button"
         aria-label={'Guida · ' + heading}
         aria-describedby={open ? id : undefined}
-        className="mx-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full align-middle text-zinc-400 hover:text-[#FFD300] focus-visible:outline-2 focus-visible:outline-yellow-400"
+        className="mx-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full align-middle text-zinc-400 hover:text-brand focus-visible:outline-2 focus-visible:outline-yellow-400"
         onMouseEnter={show}
         onMouseLeave={hide}
         onFocus={show}
@@ -258,14 +278,11 @@ export function Info({ topic }: { topic: keyof typeof tips }) {
                 ? { bottom: window.innerHeight - position.top + 6 }
                 : { top: position.bottom + 6 }),
             }}
-            className="pointer-events-none fixed z-[9999] w-80 max-w-[calc(100vw-16px)] rounded-xl border border-zinc-600 bg-[#202020] p-4 text-left text-xs leading-relaxed text-zinc-100 shadow-2xl"
+            className="pointer-events-none fixed z-[9999] w-80 max-w-[calc(100vw-16px)] rounded-xl border border-zinc-600 bg-raised p-4 text-left text-xs leading-relaxed text-zinc-100 shadow-2xl"
           >
-            <strong className="block pb-1 text-sm text-[#FFD300]">{heading}</strong>
+            <strong className="block pb-1 text-sm text-brand">{heading}</strong>
             {plain}
-            <div className="mt-2 border-t border-zinc-700 pt-2 text-zinc-300">
-              <strong className="block text-white">Dettaglio tecnico</strong>
-              {detail}
-            </div>
+            <div className="mt-2 border-t border-zinc-700 pt-2 text-zinc-300">{detail}</div>
           </div>,
           document.body,
         )}

@@ -55,12 +55,12 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-zinc-700 bg-[#1A1A1A] text-zinc-100 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-zinc-700 bg-surface text-zinc-100 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-zinc-800 px-6 py-4">
           <div>
-            <h2 className="text-lg font-bold text-[#FFD300]">
+            <h2 className="text-lg font-bold text-brand">
               Correggi il testo <Info topic="lyrics" />
             </h2>
             <p className="text-xs text-zinc-400">
@@ -73,14 +73,14 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
         </div>
 
         {/* Opt-in LRCLIB Online Search */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-[#141414] px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-surface px-6 py-3">
           <Globe className="h-4 w-4 text-sky-400" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Artista Titolo (es. Red Hot Chili Peppers Californication)"
-            className="flex-1 rounded-lg border border-zinc-700 bg-[#101010] px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
+            className="flex-1 rounded-lg border border-zinc-700 bg-canvas px-3 py-1.5 text-xs text-white focus:border-sky-400 focus:outline-none"
           />
           <button
             disabled={busy !== null}
@@ -101,7 +101,7 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={14}
-            className="h-full w-full resize-none rounded-xl border border-zinc-700 bg-[#101010] p-4 font-sheet text-sm text-zinc-100 focus:border-[#FFD300] focus:outline-none"
+            className="h-full w-full resize-none rounded-xl border border-zinc-700 bg-canvas p-4 font-sheet text-sm text-zinc-100 focus:border-brand focus:outline-none"
             placeholder="Incolla qui il testo della canzone (una frase per riga o formato [mm:ss.xx] LRC)..."
           />
         </div>
@@ -116,7 +116,7 @@ export const LyricsEditorModal: React.FC<LyricsEditorModalProps> = ({
           <button
             disabled={busy !== null || !text.trim()}
             onClick={handleApply}
-            className="flex items-center gap-1.5 rounded-lg bg-[#FFD300] px-5 py-2 text-xs font-bold text-black hover:bg-[#FFE344] disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-lg bg-brand px-5 py-2 text-xs font-bold text-black hover:bg-highlight disabled:opacity-50"
           >
             {busy === 'realign' ? (
               <Loader2 className="h-4 w-4 animate-spin" />

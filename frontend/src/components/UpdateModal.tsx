@@ -48,19 +48,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-[#171717] shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div
               className={`flex h-9 w-9 items-center justify-center rounded-xl ${
                 hasUpdate
-                  ? 'bg-[#FFD300]/20 text-[#FFD300]'
+                  ? 'bg-brand/20 text-brand'
                   : 'bg-emerald-500/15 text-emerald-400'
               }`}
             >
               {checking ? (
-                <Loader2 className="h-5 w-5 animate-spin text-[#FFD300]" />
+                <Loader2 className="h-5 w-5 animate-spin text-brand" />
               ) : hasUpdate ? (
                 <ArrowUpCircle className="h-5 w-5" />
               ) : updateInfo?.offline ? (
@@ -86,7 +86,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   {hasUpdate && (
                     <>
                       {' '}
-                      → <span className="font-bold text-[#FFD300]">{updateInfo.latest_version}</span>
+                      → <span className="font-bold text-brand">{updateInfo.latest_version}</span>
                     </>
                   )}
                 </p>
@@ -107,16 +107,16 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 text-xs">
           {checking && (
             <div className="flex items-center justify-center gap-2 py-8 text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin text-[#FFD300]" />
+              <Loader2 className="h-4 w-4 animate-spin text-brand" />
               Verifica dell&apos;ultima release su GitHub in corso...
             </div>
           )}
 
           {!checking && updateInfo && hasUpdate && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FFD300]/30 bg-[#FFD300]/10 px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/30 bg-brand/10 px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-black text-[#FFD300]">
+                  <p className="truncate text-xs font-black text-brand">
                     {updateInfo.release_name || updateInfo.latest_version}
                   </p>
                   {formattedDate && (
@@ -130,7 +130,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   href={updateInfo.release_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-[#FFD300] hover:text-[#FFD300]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:border-brand hover:text-brand"
                 >
                   GitHub <ExternalLink className="h-3 w-3" />
                 </a>
@@ -141,7 +141,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-zinc-400">
                     Novità della release
                   </p>
-                  <div className="max-h-56 overflow-y-auto rounded-xl border border-zinc-800 bg-[#111] p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-zinc-200">
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-zinc-800 bg-canvas p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-zinc-200">
                     {updateInfo.release_notes}
                   </div>
                 </div>
@@ -175,7 +175,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           )}
 
           {!checking && updateInfo && !hasUpdate && (
-            <div className="rounded-xl border border-zinc-800 bg-[#121212] p-4 text-center">
+            <div className="rounded-xl border border-zinc-800 bg-canvas p-4 text-center">
               {updateInfo.offline ? (
                 <>
                   <WifiOff className="mx-auto mb-2 h-7 w-7 text-zinc-500" />
@@ -215,7 +215,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-[#131313] px-5 py-3">
+        <div className="flex items-center justify-between gap-2 border-t border-zinc-800 bg-surface px-5 py-3">
           <button
             onClick={onRecheck}
             disabled={checking}
@@ -236,7 +236,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               <button
                 onClick={onApplyUpdate}
                 disabled={isBusy || checking}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFD300] px-4 py-1.5 text-xs font-black text-black shadow hover:bg-[#FFE344] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-1.5 text-xs font-black text-black shadow hover:bg-highlight disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ArrowUpCircle className="h-4 w-4" />
                 Aggiorna e Riavvia ora

@@ -1,5 +1,5 @@
 """
-GhePensAI — Configurazione Globale (v0.6.6-beta)
+GhePensAI — Configurazione Globale (v0.7.0-beta)
 ================================================
 Parametri centralizzati per tutti i moduli della pipeline 100% locale.
 """
@@ -17,7 +17,7 @@ load_dotenv()
 # Evita rallentamenti Xet su Linux quando si scaricano i modelli da HuggingFace Hub
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-VERSION = "v0.6.6-beta"
+VERSION = "v0.7.0-beta"
 APP_NAME = "GhePensAI Studio"
 
 # ---------------------------------------------------------------------------
@@ -120,9 +120,11 @@ WHISPER_DEVICE = os.getenv(
     "WHISPER_DEVICE",
     HardwareBackendManager.get_device_for_task("whisper"),
 )
+if WHISPER_DEVICE == "mlx" and WHISPER_MODEL != "large-v3-turbo":
+    WHISPER_DEVICE = "cpu"
 WHISPER_COMPUTE_TYPE = os.getenv(
     "WHISPER_COMPUTE_TYPE",
-    HardwareBackendManager.get_whisper_compute_type(),
+    "float16" if WHISPER_DEVICE in ("cuda", "mlx") else "int8",
 )
 WHISPER_CPU_THREADS = int(
     os.getenv("WHISPER_CPU_THREADS", str(HW_PROFILE.recommended_cpu_threads))

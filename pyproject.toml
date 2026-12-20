@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "0.6.6b0"
+version = "0.7.0b0"
 description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -35,6 +35,7 @@ dependencies = [
     # ── Speech-To-Text & Forced Alignment ───────────────────────────────────
     "qwen-asr>=0.0.5",
     "faster-whisper>=1.0.0",
+    "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "transformers>=4.45.0",
     "huggingface_hub>=0.25.0",
 
@@ -63,6 +64,7 @@ dependencies = [
     "typer>=0.12.0",
     "rich>=13.7.0",
     "python-dotenv>=1.0.0",
+    "packaging>=23",
     "tomli>=2.0.1; python_version < '3.11'",
 
     # ── PDF & Setlist Rendering ─────────────────────────────────────────────

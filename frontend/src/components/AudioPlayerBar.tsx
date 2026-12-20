@@ -39,12 +39,12 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   const isMuted = volume <= 0.001;
 
   return (
-    <div className="border-t border-zinc-800 bg-[#161616] px-4 py-2.5 shadow-xl">
+    <div className="border-t border-zinc-800 bg-surface px-4 py-2.5 shadow-xl">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4">
         {/* Play / Pause */} <Info topic="player" />
         <button
           onClick={onTogglePlay}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FFD300] text-black shadow-md transition hover:scale-105 hover:bg-[#FFE344]"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-black shadow-md transition hover:scale-105 hover:bg-highlight"
           title={isPlaying ? 'Pausa (Spazio / K)' : 'Riproduci (Spazio / K)'}
         >
           {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="ml-0.5 h-5 w-5 fill-current" />}
@@ -53,13 +53,13 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         {/* Timeline + Section Markers */}
         <div className="min-w-[220px] flex-1">
           <div className="mb-1 flex items-center justify-between text-[11px] font-mono text-zinc-400">
-            <span className="font-bold text-[#FFD300]">{formatTimeMMSS(currentTime)}</span>
+            <span className="font-bold text-brand">{formatTimeMMSS(currentTime)}</span>
             <div className="hidden items-center gap-1.5 overflow-hidden sm:flex">
               {sections.slice(0, 7).map((sec, idx) => (
                 <button
                   key={`${sec.label}-${idx}`}
                   onClick={() => onSeek(sec.start_time)}
-                  className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-[#FFD300] hover:text-black"
+                  className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-brand hover:text-black"
                 >
                   {sec.label}
                 </button>
@@ -75,13 +75,13 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             step={0.05}
             value={Math.min(currentTime, safeDur)}
             onChange={(e) => onSeek(Number(e.target.value))}
-            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-zinc-700 accent-[#FFD300]"
+            className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-zinc-700 accent-brand"
           />
         </div>
 
         <Info topic="stems" />
         {/* Stem Switch (Mix / Vocals / Instrumental) */}
-        <div className="flex items-center rounded-xl border border-zinc-800 bg-[#101010] p-0.5 text-xs">
+        <div className="flex items-center rounded-xl border border-zinc-800 bg-canvas p-0.5 text-xs">
           {(
             [
               { key: 'original', label: 'Mix', icon: Radio },
@@ -94,7 +94,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
               onClick={() => onStemChange(key)}
               className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
                 stemSource === key
-                  ? 'bg-[#FFD300] text-black'
+                  ? 'bg-brand text-black'
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
@@ -104,13 +104,13 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
         </div>
 
         {/* Playback Speed */}
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#101010] p-0.5 text-[11px]">
+        <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-canvas p-0.5 text-[11px]">
           {[0.75, 1.0, 1.25].map((r) => (
             <button
               key={r}
               onClick={() => onRateChange(r)}
               className={`rounded-md px-2 py-1 font-mono font-bold ${
-                playbackRate === r ? 'bg-zinc-700 text-[#FFD300]' : 'text-zinc-400 hover:text-white'
+                playbackRate === r ? 'bg-zinc-700 text-brand' : 'text-zinc-400 hover:text-white'
               }`}
             >
               {r}×
@@ -139,7 +139,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             step={0.05}
             value={volume}
             onChange={(e) => onVolumeChange(Number(e.target.value))}
-            className="h-1.5 w-20 cursor-pointer appearance-none rounded-full bg-zinc-700 accent-[#FFD300]"
+            className="h-1.5 w-20 cursor-pointer appearance-none rounded-full bg-zinc-700 accent-brand"
           />
           <span className="w-8 text-right font-mono text-[10px] text-zinc-400">
             {isMuted ? 'MUTO' : `${Math.round(volume * 100)}%`}

@@ -443,3 +443,56 @@ def test_silent_mix_preserves_short_and_unequal_lengths(tmp_path):
         data, sr = sf.read(path)
         assert len(data) == round(.3 * sr)
         assert bool(np.any(data)) != muted
+
+
+def test_score_focus_mix_resamples_stem_and_keeps_originals(tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from ghepensai.server.scores import register_scores
+
+    app = FastAPI()
+    register_scores(app, SimpleNamespace(store=SimpleNamespace(projects_dir=tmp_path)))
+    score_id = "a" * 32
+    folder = tmp_path / "_scores" / score_id
+    folder.mkdir(parents=True)
+    (folder / "score.json").write_text("{}")
+    mix, bass = folder / "mix.wav", folder / "bass.wav"
+    url = f"/api/scores/{score_id}/mix"
+    client = TestClient(app)
+    assert client.get(url + "?focus=true").status_code == 404
+
+    t = np.arange(44100 * 9) / 44100
+    low = .12 * np.sin(2 * np.pi * 110 * t)
+    high = .20 * np.sin(2 * np.pi * 440 * t)
+    sf.write(mix, np.column_stack((low + high, low - high)), 44100)
+    sf.write(bass, .12 * np.sin(2 * np.pi * 110 * np.arange(48000 * 8) / 48000), 48000)
+    originals = (mix.read_bytes(), bass.read_bytes())
+    assert client.get(url).content == originals[0]
+    assert not (folder / "focus-bass.wav").exists()
+    response = client.get(url + "?focus=true", headers={"Range": "bytes=0-43"})
+    assert response.status_code == 206 and response.content.startswith(b"RIFF")
+    with patch("ghepensai.server.scores._focus_preview", side_effect=AssertionError):
+        assert client.get(url + "?focus=true").status_code == 200
+    audio, rate = sf.read(folder / "focus-bass.wav")
+    assert rate == 44100 and audio.shape == (len(t), 2)
+    assert np.allclose((audio[:, 0] - audio[:, 1]) / 2, high, atol=.0001)
+    expected = low.copy()
+    expected[:8 * rate] *= 2
+    assert np.allclose(audio.mean(axis=1), expected, atol=.001)
+    assert (mix.read_bytes(), bass.read_bytes()) == originals
+
+
+def test_score_focus_peak_protection_uses_one_gain(tmp_path):
+    from ghepensai.server.scores import _focus_preview
+
+    mix, stem, output = (tmp_path / name for name in ("mix.wav", "stem.wav", "focus.wav"))
+    audio = np.r_[np.full(32000, .8), np.full(8000, .2)]
+    sf.write(mix, audio, 8000)
+    sf.write(stem, np.column_stack((audio, audio)), 8000)
+    _focus_preview(mix, stem, output)
+    data, rate = sf.read(output)
+    assert rate == 8000 and data.shape == audio.shape
+    assert np.max(np.abs(data)) == pytest.approx(10 ** (-.5 / 20), abs=.00004)
+    assert data[0] == pytest.approx(4 * data[-1], abs=.0002)

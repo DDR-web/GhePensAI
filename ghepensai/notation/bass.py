@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -187,7 +188,219 @@ def segment(x: np.ndarray, pitches: np.ndarray, prob: np.ndarray, check: Check) 
     notes = clean_tails(notes, peaks, pitches, energy)
     notes = refine_attacks(notes, peaks, energy, pitches, check)
     notes = recover_gaps(notes, energy, pitches, x, check, tuning)
-    return _articulations(notes, x, energy, peaks, pitches, tuning, check)
+    notes = _articulations(notes, x, energy, peaks, pitches, tuning, check)
+    return refine_transients(notes, x, energy, peaks, tuning, check)
+
+
+def _spectrum(x, a, b):
+    window = x[a * HOP:b * HOP]
+    return np.abs(np.fft.rfft(window * np.hanning(len(window)), n=RATE))[:1200]
+
+
+def _slap_pitch(spectrum, tuning):
+    """Cerca una serie di almeno tre parziali, anche senza fondamentale."""
+    # Un transiente a banda larga può produrre allineamenti casuali.
+    if np.median(spectrum) >= .1 * spectrum.max():
+        return 0
+    peaks, _ = find_peaks(spectrum, distance=20, height=.15 * spectrum.max())
+    if len(peaks) < 3:
+        return 0
+    keys = np.arange(LOW, HIGH + 1)
+    frequencies = 440 * 2 ** ((keys + tuning - 69) / 12)
+    partials = frequencies[:, None] * np.arange(1, 7)
+    error = np.abs(partials[:, :, None] - peaks)
+    weight = np.maximum(0, 1 - error / np.maximum(6, partials[:, :, None] * .03))
+    scores = (weight * spectrum[peaks]).max(axis=2)
+    scores[(scores > 0).sum(axis=1) < 3] = 0
+    best = scores.sum(axis=1).argmax()
+    if scores[best].sum() < 1.55 * spectrum.max():
+        return 0
+    return int(keys[best])
+
+
+def _harmonic_pitch(spectrum, previous, tuning):
+    """Isola un armonico suonato sopra la risonanza della corda precedente."""
+    fresh = np.maximum(0, spectrum - previous)
+    peak = int(fresh.argmax())
+    if peak < 140 or fresh[peak] < .5 * spectrum.max():
+        return 0
+    key = round(69 + 12 * np.log2(peak / 440) - tuning)
+    if not LOW <= key <= HIGH:
+        return 0
+    if (fresh[:peak - 18].max() > .35 * fresh[peak]
+            or fresh[2 * peak - 6:2 * peak + 7].max() < .08 * fresh[peak]):
+        return 0
+    return key
+
+
+def _residual(left: Note, note: Note, right: Note, energy, x, tuning: float) -> bool:
+    """Una risonanza già presente nella coda può sembrare un nuovo attacco."""
+    a, b = round(note.start * 100), round(note.end * 100)
+    if (a < 8 or not 8 <= b - a <= 24
+            or a - round(left.end * 100) > 12 or round(right.start * 100) - b > 10):
+        return False
+    z = round(right.start * 100)
+    # L'RMS è centrato su 40 ms. Escludi la salita del pizzicato successivo.
+    level = energy[a:min(b, z - 2)].max()
+    left_level = energy[round(left.start * 100):round(left.end * 100)].max()
+    right_level = energy[z:round(right.end * 100)].max()
+    if level >= .30 * min(left_level, right_level) or level > 1.5 * energy[a - 4:a + 1].min():
+        return False
+    # Anche un attacco piano può rinnovare una sola parziale.
+    before = np.abs(_partials(x, a - 4, note.pitch + tuning))
+    after = np.abs(_partials(x, a + 4, note.pitch + tuning))
+    return bool((after - before).max() < .30 * before.max())
+
+
+def _close_voiced_gap(left: Note, right: Note, energy, x, peaks, tuning: float) -> tuple[Note, Note]:
+    """Ricostruisci il confine quando il tracker si interrompe ma il suono continua."""
+    b, z = round(left.end * 100), round(right.start * 100)
+    if not 6 <= z - b <= 14:
+        return left, right
+    floor = energy[b:z].min()
+    left_level = energy[round(left.start * 100):b].max()
+    right_level = energy[z:round(right.end * 100)].max()
+    if floor < max(.002, .25 * left_level, .25 * right_level):
+        return left, right
+    key, _ = short_pitch(x[(b + 1) * HOP:(z + 2) * HOP], tuning)
+    # Un attacco vicino alla seconda nota ne conferma la posizione.
+    i = bisect_left(peaks, z - 3)
+    on_time = i < len(peaks) and peaks[i] <= z + 3
+    expected = left.pitch if on_time else right.pitch
+    if key and key != expected:
+        return left, right
+    if not key:
+        # Se le due corde si sovrappongono, l'autocorrelazione può fallire.
+        # Richiedi comunque parziali udibili sopra il rumore di fondo.
+        center = (b + z) // 2
+        window = x[(center - 4) * HOP:(center + 4) * HOP]
+        rms = np.sqrt(np.mean(window ** 2))
+        partials = _partials(x, center, expected + tuning)
+        if np.linalg.norm(partials) < .25 * (4 * HOP) * rms or (not on_time and floor < .5 * left_level):
+            return left, right
+    if on_time:
+        return replace(left, end=right.start), right
+    return left, replace(right, start=left.end)
+
+
+def _short_rest(note: Note, following: Note, energy: np.ndarray) -> Note:
+    """Cerca uno stacco breve tra due suoni, senza toccare le pause già presenti."""
+    a, b = round(note.start * 100), round(note.end * 100)
+    z = round(following.start * 100)
+    if z - b >= 8 or z - a < 20:
+        return note
+
+    # L'RMS è centrato su 40 ms. Il nucleo della pausa esclude i due
+    # frame per lato che possono contenere ancora parte delle note.
+    right = energy[z:min(z + 8, round(following.end * 100))].mean()
+    if right <= .006 or energy[z - 6:z - 2].max() >= .30 * right:
+        return note
+    for end in range(z - 8, max(z - 15, a + 6), -1):
+        left = energy[end - 6:end - 1].mean()
+        if not energy[end - 1] >= .6 * left > energy[end]:
+            continue
+        # Entrambe le note devono emergere nettamente sul residuo. Un
+        # singolo minimo nel tremolo non costituisce uno smorzamento.
+        level = min(left, right)
+        core = energy[end + 2:z - 2]
+        if (level > .006 and core.mean() < .18 * level and core.max() < .30 * level
+                and energy[end:z - 2].max() <= .65 * left):
+            return replace(note, end=end / 100)
+    return note
+
+
+def refine_releases(notes, energy, check):
+    """Taglia il residuo debole dopo uno smorzamento netto e persistente."""
+    result = []
+    for i, note in enumerate(notes):
+        check()
+        a, b = round(note.start * 100), round(note.end * 100)
+        z = round(notes[i + 1].start * 100) if i + 1 < len(notes) else len(energy)
+        if b - a >= 16 and i + 1 < len(notes):
+            # Cerca lo smorzamento anche se il pitch prosegue fino al prossimo
+            # attacco. La discesa deve essere rapida e il livello restare basso.
+            level = energy[a:b - 2].max()
+            active = np.flatnonzero(energy[a:z - 2] >= .35 * level)
+            if len(active):
+                end = a + int(active[-1]) + 1
+                if (end >= a + 8 and 0 < b - end <= 25 and z - end >= 12
+                        and energy[end - 5:end].max() >= .4 * level
+                        and energy[end + 2:end + 7].mean() <= .21 * level):
+                    note = replace(note, end=end / 100)
+        elif b - a >= 10 and z - b >= 3:
+            level = energy[a:b].max()
+            active = np.flatnonzero(energy[a:b] >= .22 * level)
+            if len(active):
+                end = a + int(active[-1]) + 1
+                if (end >= a + 7 and b - end >= 3 and z - end >= 8
+                        and energy[end - 5:end].max() >= .5 * level
+                        and energy[end:z - 2].max() < .25 * level):
+                    note = replace(note, end=end / 100)
+        if i + 1 < len(notes):
+            note = _short_rest(note, notes[i + 1], energy)
+        result.append(note)
+    return result
+
+
+def refine_transients(notes, x, energy, peaks, tuning, check):
+    """Controlla i transienti sul segnale originale dopo la segmentazione."""
+    starts = [round(n.start * 100) for n in notes]
+    result = list(notes)
+    recovered = []
+    events = [int(p) for p in peaks]
+    if (not events or events[0] >= 12) and energy[:3].max() > .025:
+        events.insert(0, 0)
+    for a, z in zip(events, [*events[1:], len(energy) - 1]):
+        check()
+        if z - a < 11:
+            continue
+        i = bisect_left(starts, a - 4)
+        b = min(a + 13, z)
+        spectrum = _spectrum(x, a + 2, b)
+        if i < len(starts) and starts[i] <= a + 5:
+            if a >= 14 and z - a >= 20:
+                key = _harmonic_pitch(spectrum, _spectrum(x, a - 13, a - 2), tuning)
+                base = round(440 * 2 ** ((result[i].pitch + tuning - 69) / 12))
+                if (key >= result[i].pitch + 10
+                        and spectrum[base - 5:base + 6].max() < .15 * spectrum.max()
+                        and (key - result[i].pitch != 12 or
+                             spectrum[3 * base - 5:3 * base + 6].max(initial=0) < .25 * spectrum.max())):
+                    result[i] = replace(result[i], pitch=key)
+            continue
+        if i and result[i - 1].end > (a + 3) / 100:
+            continue
+        level = float(energy[a:b].max())
+        if level < .025 or (a and energy[a - 2] > .7 * level):
+            continue
+        key = _slap_pitch(spectrum, tuning)
+        if not key:
+            continue
+        start = max(a / 100, result[i - 1].end if i else 0)
+        if i < len(starts) and starts[i] < b and result[i].pitch == key:
+            result[i] = replace(result[i], start=start)
+            starts[i] = round(start * 100)
+            continue
+        stop = min(z, a + 25, starts[i] if i < len(starts) else z)
+        quiet = np.flatnonzero(energy[a + 6:stop] < .18 * level)
+        if len(quiet):
+            stop = a + 6 + int(quiet[0])
+        if stop / 100 - start >= .07:
+            velocity = int(np.clip(127 * np.sqrt(level), 1, 127))
+            recovered.append(Note(key, start, stop / 100, velocity, .5))
+    if recovered:
+        result.extend(recovered)
+        result.sort(key=lambda note: note.start)
+    separated = []
+    for i, note in enumerate(result):
+        check()
+        if 0 < i < len(result) - 1 and _residual(
+            result[i - 1], note, result[i + 1], energy, x, tuning
+        ):
+            continue
+        if separated:
+            separated[-1], note = _close_voiced_gap(separated[-1], note, energy, x, peaks, tuning)
+        separated.append(note)
+    return refine_releases(separated, energy, check)
 
 
 def _partials(x: np.ndarray, frame: int, key: float) -> np.ndarray:
@@ -219,6 +432,20 @@ def _new_pluck(x: np.ndarray, frame: int, key: float) -> bool:
     return bool(np.any((weights > 0.1) & (np.cos(relative) < 0.65)))
 
 
+def _continuous_decay(x, energy, frame: int, key: float) -> bool:
+    """Verifica che il ciclo della corda continui attraverso un presunto attacco."""
+    before = energy[frame - 6:frame]
+    after = energy[frame:frame + 6]
+    if after.max() >= before.max() or after[-2:].mean() > before[-2:].mean():
+        return False
+    # Un nuovo pizzicato anche debole tende a interrompere la periodicità.
+    period = round(RATE / (440 * 2 ** ((key - 69) / 12)))
+    center = frame * HOP
+    left = x[center - 3 * HOP:center + 3 * HOP - period]
+    right = x[center - 3 * HOP + period:center + 3 * HOP]
+    return np.dot(left, right) > .85 * np.linalg.norm(left) * np.linalg.norm(right)
+
+
 def _articulations(notes: list[Note], x, energy, peaks, pitches, tuning, check: Check) -> list[Note]:
     """Separa i riattacchi morbidi e riunisci le code interrotte dal tracker."""
     envelope = gaussian_filter1d(energy, 1.2)
@@ -227,6 +454,13 @@ def _articulations(notes: list[Note], x, energy, peaks, pitches, tuning, check: 
     for note in notes:
         check()
         a, z = round(note.start * 100), round(note.end * 100)
+        if (result and note.pitch == result[-1].pitch and result[-1].end == note.start
+                and a - round(result[-1].start * 100) >= 8 and 6 <= z - a <= 16
+                and note.velocity <= result[-1].velocity
+                and not (note.confidence >= .8 and note.confidence > result[-1].confidence)
+                and _continuous_decay(x, energy, a, note.pitch + tuning)):
+            result[-1] = replace(result[-1], end=note.end)
+            continue
         if result and note.pitch == result[-1].pitch and a not in attacks:
             prev = result[-1]
             end = round(prev.end * 100)

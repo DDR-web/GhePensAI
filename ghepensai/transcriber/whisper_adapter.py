@@ -1,9 +1,8 @@
 """
-GhePensAI — Fase 3: Whisper Adapter (faster-whisper / CPU int8)
+GhePensAI — Fase 3: Whisper Adapter (CTranslate2 / MLX)
 ================================================================
 Responsabilità:
-  - Caricare il modello faster-whisper "large-v3-turbo" con quantizzazione int8
-    su CPU, allocando esattamente 6 thread per il Ryzen 5 7600.
+  - Caricare Whisper large-v3-turbo sulla GPU compatibile o in int8 su CPU.
   - Trascrivere la traccia "vocals" prodotta da Demucs con timestamp
     a livello di singola parola (word_timestamps=True), indispensabili
     per l'allineatore testo-accordi della Fase 4.
@@ -84,7 +83,7 @@ from ghepensai.models import Transcript, WordEvent
 logger = logging.getLogger(__name__)
 
 
-_CUDA_RUNTIME_ERROR_TOKENS: tuple[str, ...] = (
+_ACCELERATOR_ERROR_TOKENS: tuple[str, ...] = (
     "cublas",
     "cudnn",
     "libcublas",
@@ -95,17 +94,26 @@ _CUDA_RUNTIME_ERROR_TOKENS: tuple[str, ...] = (
     "out of memory",
     "nvrtc",
     "device-side assert",
+    "hip error",
+    "hiperror",
+    "hipblas",
+    "rocblas",
+    "miopen",
+    "metal error",
+    "metal::",
+    "mlx.core",
+    "mlx_whisper",
 )
 
 
-def _is_cuda_runtime_error(exc: BaseException) -> bool:
-    """Riconosce errori runtime CUDA/cuBLAS/cuDNN lungo l'intera catena di eccezioni."""
+def _is_accelerator_error(exc: BaseException) -> bool:
+    """Riconosce errori di accelerazione lungo l'intera catena di eccezioni."""
     visited: set[int] = set()
     cur: Optional[BaseException] = exc
     while cur is not None and id(cur) not in visited:
         visited.add(id(cur))
         msg = str(cur).lower()
-        if any(tok in msg for tok in _CUDA_RUNTIME_ERROR_TOKENS):
+        if any(tok in msg for tok in _ACCELERATOR_ERROR_TOKENS):
             return True
         cur = cur.__cause__ or cur.__context__
     return False
@@ -154,7 +162,7 @@ class TranscriptConfig:
     Attributes:
         model_name:       Modello faster-whisper. Default "large-v3-turbo"
                           (massima accuratezza/velocità, ~1.5 GB RAM in int8).
-        device:           Device CTranslate2. "cpu" per hardware AMD senza CUDA.
+        device:           CPU, CUDA (NVIDIA o ROCm) oppure MLX su Apple Silicon.
         compute_type:     Tipo di quantizzazione. "int8" ottimale su CPU
                           (bilanciamento accuratezza/velocità/RAM).
         cpu_threads:      Thread CTranslate2 (intra_op). Uguale ai core
@@ -333,9 +341,12 @@ class WhisperTranscriber:
         try:
             words, raw_text, info = self._run_transcribe_once(vocals_path, cancel_check=cancel_check)
         except Exception as exc:
-            if str(self.cfg.device).lower() != "cpu" and _is_cuda_runtime_error(exc):
+            if self.cfg.device != "cpu" and (
+                _is_accelerator_error(exc)
+                or (self.cfg.device == "mlx" and isinstance(exc, (ImportError, RuntimeError)))
+            ):
                 logger.warning(
-                    "⚠ Errore runtime CUDA/cuBLAS durante Whisper [%s/%s]: %s. "
+                    "Errore di accelerazione durante Whisper [%s/%s]: %s. "
                     "Eseguo fallback automatico e trasparente su CPU (int8)...",
                     self.cfg.device,
                     self.cfg.compute_type,
@@ -637,6 +648,8 @@ class WhisperTranscriber:
         Il modello da ~1.5 GB (int8) viene rilasciato quasi istantaneamente.
         """
         if self._model is not None:
+            if self.cfg.device == "mlx":
+                self._model.close()
             del self._model
             self._model = None
             gc.collect()
@@ -674,6 +687,10 @@ class WhisperTranscriber:
             RuntimeError: Se faster-whisper non è installato o il download
                           del modello fallisce.
         """
+        if self.cfg.device == "mlx":
+            from .mlx_adapter import MetalWhisper
+
+            return MetalWhisper(self.cfg.download_root)
         try:
             from faster_whisper import WhisperModel  # type: ignore[import]
             import faster_whisper.audio as _fw_audio  # type: ignore[import]

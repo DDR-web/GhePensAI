@@ -6,7 +6,7 @@ fasi **strettamente sequenziali** liberando RAM/VRAM fra una fase e l'altra:
   1. Separazione 2-stem (Mel-Band RoFormer Studio / Kim_Vocal_2 ONNX Portable)
   2. Beat & Downbeat Tracking (Beat This!)
   3. Riconoscimento Neurale Accordi BTC 170+ (con Top-3 candidati)
-  4. Trascrizione Cantato Multilingua (Qwen3-ASR + ForcedAligner, 100% offline default)
+  4. Trascrizione Cantato Multilingua (Whisper di default, Qwen3-ASR opzionale)
   5. Allineamento Sillabico + Struttura + Esportazione MD/PDF/ChordPro + Project JSON
 """
 
@@ -276,6 +276,7 @@ class PipelineJobManager:
         dialect_glossary: Optional[str] = None,
         use_lrclib: bool = False,
         asr_engine: Optional[str] = None,
+        neural_beats: bool = True,
         project_id: Optional[str] = None,
     ) -> str:
         job_id = uuid.uuid4().hex[:12]
@@ -306,16 +307,28 @@ class PipelineJobManager:
             dialect_glossary=dialect_glossary,
             use_lrclib=use_lrclib,
             asr_engine=asr_engine,
+            neural_beats=neural_beats,
         )
         with self._lock:
             self._futures[job_id] = fut
         return job_id
+
+    def model_downloads(self) -> list[dict]:
+        """Restituisce solo i trasferimenti ancora attivi in ordine di richiesta."""
+        with self._lock:
+            return [
+                job.to_dict() for job in self._jobs.values()
+                if job.kind == "model_download" and job.status in ("queued", "running")
+            ]
 
     def submit_model_download(self, model_id: str) -> str:
         # Verifica validità prima di accodare
         spec = self.model_manager.get_spec(model_id)
         job_id = uuid.uuid4().hex[:12]
         with self._lock:
+            for job in self._jobs.values():
+                if job.model_id == model_id and job.status in ("queued", "running"):
+                    return job.job_id
             self._jobs[job_id] = JobStatus(
                 job_id=job_id,
                 kind="model_download",
@@ -336,8 +349,11 @@ class PipelineJobManager:
                     message=f"Download {spec.display_name} (~{spec.size_mb_approx} MB)...",
                     log_line=f"Avvio download modello '{spec.display_name}' ({spec.source})",
                 )
+                self._check_cancelled(job_id)
                 out_path = self.model_manager.download_model(model_id)
                 self._check_cancelled(job_id)
+                if not self.model_manager.is_model_downloaded(model_id):
+                    raise RuntimeError(f"{spec.display_name}: cache incompleta. Riprova il download.")
                 self._update(
                     job_id,
                     status="completed",
@@ -377,6 +393,7 @@ class PipelineJobManager:
         dialect_glossary: Optional[str] = None,
         use_lrclib: bool = False,
         asr_engine: Optional[str] = None,
+        neural_beats: bool = True,
     ) -> None:
         t_start = time.perf_counter()
         resolved_tier = HardwareBackendManager.resolve_tier(tier)
@@ -407,7 +424,7 @@ class PipelineJobManager:
                 job_id,
                 phase="beats",
                 progress=0.28,
-                message="Fase 2/5 — Analisi BPM & Downbeat (Beat This!)...",
+                message="Fase 2/5 — Analisi del ritmo e delle battute...",
                 log_line=f"✓ Separazione 2-stem ({sep_engine}) completata in {time.perf_counter() - t0:.1f}s (durata audio: {audio_info.duration_seconds:.1f}s)",
             )
 
@@ -415,7 +432,7 @@ class PipelineJobManager:
             from ghepensai.chord_detector.bpm import BPMAnalyzer
 
             t0 = time.perf_counter()
-            bpm_result = BPMAnalyzer().analyze(separated)
+            bpm_result = BPMAnalyzer(use_beat_this=None if neural_beats else False).analyze(separated)
             HardwareBackendManager.clear_memory()
             self._check_cancelled(job_id)
             self._update(
@@ -423,7 +440,7 @@ class PipelineJobManager:
                 phase="chords",
                 progress=0.45,
                 message="Fase 3/5 — Riconoscimento Neurale Accordi (BTC Transformer 170+)...",
-                log_line=f"✓ Beat This!: {bpm_result.bpm:.1f} BPM, {len(bpm_result.downbeat_times)} battute ({time.perf_counter() - t0:.1f}s)",
+                log_line=f"✓ Ritmo: {bpm_result.bpm:.1f} BPM, {len(bpm_result.downbeat_times)} battute ({time.perf_counter() - t0:.1f}s)",
             )
 
             # ── FASE 3: Neural BTC Transformer Chord Recognition ──────────
@@ -481,6 +498,12 @@ class PipelineJobManager:
 
             t0 = time.perf_counter()
             resolved_asr = (asr_engine or config.TRANSCRIBER_ENGINE).strip().lower()
+            asr_tier = resolved_tier
+            if resolved_asr in ("qwen3-1.7b", "qwen3-0.6b"):
+                asr_tier = HardwareBackendManager.resolve_tier(
+                    "studio" if resolved_asr == "qwen3-1.7b" else "portable"
+                )
+                resolved_asr = "qwen3"
             transcript = transcribe_hybrid(
                 vocals_path=separated.vocals_path,
                 source_audio_path=audio_path,
@@ -490,7 +513,7 @@ class PipelineJobManager:
                 custom_lyrics=custom_lyrics,
                 dialect_glossary=dialect_glossary,
                 engine=resolved_asr,
-                tier=resolved_tier,
+                tier=asr_tier,
                 cancel_check=lambda: self.is_cancelled(job_id),
             )
             HardwareBackendManager.clear_memory()

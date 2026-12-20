@@ -176,7 +176,7 @@ export function useMultiTrackMixer(
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [masterVolume, setMasterVolume] = useState(0.92);
+  const [masterVolume, setMasterVolume] = useState(1);
   const [levels, setLevels] = useState<Record<string, number>>({});
   const [gateOpen, setGateOpen] = useState<Record<string, boolean>>({});
   const [loadError, setLoadError] = useState<string | null>(null);

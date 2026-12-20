@@ -1,5 +1,7 @@
 """Regressioni su ottave, portamenti e stacchi fra pizzicati."""
 
+import xml.etree.ElementTree as ET
+
 import numpy as np
 
 from ghepensai.notation.bass import Note, RawPerformance, correct_octave, recover_gaps, refine_attacks
@@ -121,3 +123,267 @@ def test_repeated_rhythm_supports_ambiguous_release_only():
     result = quantize(RawPerformance(8, notes), np.arange(0, 8.1, .5), [0, 2, 4, 6], "test")
     assert [bar["events"][0]["length"] for bar in result["bars"]] == [12, 12, 12, 6]
     assert notes[6].end == 4.65
+
+
+def test_benchmark_distinguishes_splits_repetitions_and_octaves():
+    from ghepensai.notation.benchmark import metrics
+
+    def note(start, end, pitch=33):
+        return Note(pitch, start, end, 80, 1)
+
+    truth = [note(0, 1), note(1, 2), note(2, 3)]
+    predicted = [note(0, .4), note(.4, 1), note(1.05, 2), note(2, 3, 45)]
+    assert metrics(truth, predicted) == dict(
+        reference=3, predicted=4, onset=3, correct=2, offset=1, octave=1, false_reattacks=1
+    )
+    assert metrics(truth, [])["false_reattacks"] == 0
+    assert metrics(truth, [note(0, .96), note(.96, 1), note(1, 2)])["false_reattacks"] == 0
+
+
+def test_idmt_reads_full_recording_and_performed_pitch(tmp_path):
+    import soundfile as sf
+
+    from ghepensai.notation.benchmark import idmt_corpus
+
+    (tmp_path / "annotation").mkdir()
+    (tmp_path / "audio").mkdir()
+    (tmp_path / "annotation/001.xml").write_text("""
+    <instrumentRecording>
+      <globalParameter><audioFileName>001.wav</audioFileName></globalParameter>
+      <transcription><event><pitch>28</pitch><onsetSec>0.1</onsetSec>
+        <offsetSec>0.75</offsetSec></event></transcription>
+    </instrumentRecording>""")
+    sf.write(tmp_path / "audio/001.wav", np.zeros(44100), 44100)
+    name, audio, sr, truth = next(idmt_corpus(tmp_path))
+    assert (name, len(audio), sr) == ("001", 44100, 44100)
+    assert truth == [Note(28, .1, .75, 100, 1)]
+
+
+def test_periodic_tail_extends_note_but_preserves_new_pluck():
+    from ghepensai.notation.bass import _articulations, attacks
+
+    t = np.arange(round(.3 * RATE)) / RATE
+    tone = np.sin(2 * np.pi * 55 * t) * np.exp(-3 * t)
+    first = Note(33, 0, .2, 90, .7)
+    tail = Note(33, .2, .3, 60, .4)
+
+    def detect(audio, second):
+        energy, _ = attacks(audio, lambda: None)
+        return _articulations([first, second], audio, energy, [20],
+                              np.full(len(energy), 33), 0, lambda: None)
+
+    assert detect(tone, tail) == [Note(33, 0, .3, 90, .7)]
+    assert detect(np.where(t < .2, tone, -tone), tail) == [first, tail]
+    for second in (Note(33, .2, .3, 60, .95), Note(33, .2, .3, 100, .4),
+                   Note(33, .21, .3, 60, .4), Note(34, .2, .3, 60, .4)):
+        assert detect(tone, second) == [first, second]
+
+
+def test_release_requires_a_sustained_drop_and_respects_the_next_attack():
+    from ghepensai.notation.bass import refine_releases
+
+    notes = [Note(33, 0, .3, 90, .7), Note(36, .4, .6, 90, .7)]
+    energy = np.r_[np.ones(20), np.full(20, .1), np.ones(21)]
+    result = refine_releases(notes, energy, lambda: None)
+    assert result == [Note(33, 0, .2, 90, .7), notes[1]]
+    energy[32] = .8
+    assert refine_releases(notes, energy, lambda: None) == notes
+
+
+def test_slap_recovery_needs_multiple_partials_and_leaves_silence():
+    from ghepensai.notation.bass import attacks, refine_transients
+
+    t = np.arange(RATE) / RATE
+    phase = 2 * np.pi * 110 * t
+    gate = (t >= .2) & (t < .35)
+
+    def detect(x):
+        energy, _ = attacks(x, lambda: None)
+        return refine_transients([], x, energy, [20], 0, lambda: None)
+
+    assert not detect(np.zeros_like(t))
+    assert not detect(gate * np.random.default_rng(42).normal(size=len(t)))
+    assert not detect(gate * np.sin(phase))
+    notes = detect(gate * sum(np.sin(h * phase) for h in (2, 3, 4, 5)))
+    assert len(notes) == 1 and notes[0].pitch == 45
+    assert notes[0].start == .2 and .34 <= notes[0].end <= .38
+
+
+def test_harmonic_over_ringing_string_and_weak_fundamental():
+    from ghepensai.notation.bass import attacks, refine_transients
+
+    t = np.arange(RATE) / RATE
+    phase = 2 * np.pi * 110 * t
+    note = Note(45, .4, .8, 90, .7)
+
+    def detect(x):
+        energy, _ = attacks(x, lambda: None)
+        return refine_transients([note], x, energy, [40], 0, lambda: None)
+
+    high = (t >= .4) * (np.sin(2 * phase) + .25 * np.sin(4 * phase))
+    ringing = .5 * np.sin(2 * np.pi * 294 * t)
+    # Il segnale precedente è già presente all'inizio del file.
+    assert detect(high + ringing)[-1].pitch == 57
+    assert detect(high + (t >= .4) * .32 * np.sin(3 * phase)) == [note]
+    assert detect(high + (t >= .4) * .25 * np.sin(phase)) == [note]
+
+
+def test_rest_metrics_exclude_edges_and_microgaps():
+    from ghepensai.notation.benchmark import idmt_metrics
+
+    notes = [Note(33, .1, .2, 80, 1), Note(35, .28, .4, 80, 1), Note(33, .45, .6, 80, 1)]
+
+    events = [ET.fromstring("<event><excitationStyle>ST</excitationStyle></event>")] * 3
+    counts = idmt_metrics(notes, notes, events)
+    assert counts["rest_correct"] == counts["rest_reference"] == counts["rest_predicted"] == 1
+    assert counts["ST_correct"] == 3 and counts["HA_correct"] == 0
+    assert idmt_metrics(notes, [], events)["rest_correct"] == 0
+
+
+def test_damping_can_expose_a_rest_even_when_pitch_continues():
+    from ghepensai.notation.bass import refine_releases
+
+    notes = [Note(36, 0, .45, 80, .8), Note(36, .45, .70, 90, .9)]
+    energy = np.r_[np.ones(25), np.full(20, .12), np.ones(26)]
+    # La finestra RMS centrata vede il nuovo attacco due frame prima.
+    energy[43:45] = .8
+    refined = refine_releases(notes, energy, lambda: None)
+    assert refined == [Note(36, 0, .25, 80, .8), notes[1]]
+    energy[34:43] = .7
+    assert refine_releases(notes, energy, lambda: None) == notes
+    energy[:43] = np.linspace(1, .1, 43)
+    assert refine_releases(notes, energy, lambda: None) == notes
+
+
+def test_voiced_gap_uses_the_attack_and_leaves_silence_noise_and_other_pitches():
+    from ghepensai.notation.bass import _close_voiced_gap, attacks
+
+    left = Note(33, 0, .25, 70, .8)
+    right = Note(45, .35, .6, 90, .9)
+    t = np.arange(RATE) / RATE
+
+    def close(x, peaks):
+        energy, _ = attacks(x, lambda: None)
+        return _close_voiced_gap(left, right, energy, x, peaks, 0)
+
+    low = np.sin(2 * np.pi * 55 * t)
+    high = np.sin(2 * np.pi * 110 * t)
+    assert close(low, [35]) == (Note(33, 0, .35, 70, .8), right)
+    assert close(high, [25]) == (left, Note(45, .25, .6, 90, .9))
+    assert close(np.where((t >= .25) & (t < .35), 0, low), [35]) == (left, right)
+    assert close(np.random.default_rng(42).normal(size=len(t)), [35]) == (left, right)
+    assert close(np.sin(2 * np.pi * 82.4 * t), [35]) == (left, right)
+
+
+def test_quiet_resonance_between_attacks_and_new_quiet_note():
+    from ghepensai.notation.bass import attacks, refine_transients
+
+    t = np.arange(RATE) / RATE
+    left = Note(33, 0, .2, 80, .9)
+    right = Note(36, .45, .8, 80, .9)
+    middle = Note(45, .25, .4, 30, .6)
+    loud = (t < .18) | (t >= .45)
+
+    def detect(before):
+        x = np.where(loud, 1, .1) * np.sin(2 * np.pi * np.where(t < .25, before, 110) * t)
+        energy, _ = attacks(x, lambda: None)
+        return refine_transients([left, middle, right], x, energy, [], 0, lambda: None)
+
+    assert detect(110) == [left, right]
+    assert detect(55) == [left, middle, right]
+
+
+def test_performance_midi_preserves_overlapping_notes_and_elapsed_time():
+    from types import SimpleNamespace
+
+    from ghepensai.notation.benchmark import _performance_midi, _rests
+
+    def msg(dt, velocity, key=33):
+        return SimpleNamespace(time=dt, type="note_on", channel=0, note=key, velocity=velocity)
+
+    assert _performance_midi([msg(0, 0), msg(.5, 65), msg(.25, 70), msg(.25, 0)]) == [
+        Note(33, .75, 1, 70, 1)
+    ]
+    notes = _performance_midi([
+        msg(0, 60), msg(.125, 70), msg(.125, 0), msg(.125, 80, 36), msg(.125, 0, 36),
+        msg(.25, 0), SimpleNamespace(time=.125, type="set_tempo"), msg(.125, 60), msg(.25, 0)
+    ])
+    assert [(n.start, n.end) for n in notes] == [(0, .25), (.125, .75), (.375, .5), (1, 1.25)]
+    assert [(n.start, n.end) for n in _rests(notes)] == [(.75, 1)]
+
+
+def test_filobass_checks_long_and_quiet_rests_separately():
+    from ghepensai.notation.benchmark import filobass_metrics
+
+    notes = [Note(33, 0, .2, 80, 1), Note(35, .3, .5, 80, 1), Note(33, .7, .9, 80, 1)]
+    audio = np.ones((1000, 2))
+    audio[200:300] = 0
+    counts = filobass_metrics(notes, notes[:2], audio, 1000)
+    assert counts == dict(rest_reference=2, rest_predicted=1, rest_correct=1,
+                          long_rest_reference=1, long_rest_predicted=0, long_rest_correct=0,
+                          quiet_reference=1, quiet_correct=1)
+
+
+def test_audio_annotations_count_only_reviewed_windows_and_distinguish_coverage():
+    from ghepensai.notation.benchmark import audio_rest_metrics
+
+    notes = [Note(33, 0, .20, 80, 1), Note(34, .28, .50, 80, 1),
+             Note(33, .85, 1, 80, 1), Note(36, 1.1, 1.4, 80, 1)]
+    windows = [(20, 28, "rest"), (60, 85, "rest"), (90, 120, "continuous"),
+               (150, 170, "uncertain")]
+    assert audio_rest_metrics(windows, notes) == dict(
+        short_reference=1, short_matched=1, short_covered=1,
+        long_reference=1, long_matched=0, long_covered=1,
+        controls=1, controls_with_rest=1, uncertain=1
+    )
+    assert audio_rest_metrics(windows, [])["short_matched"] == 0
+
+
+def test_audio_reference_is_complete_and_disjoint():
+    from pathlib import Path
+
+    from ghepensai.notation.benchmark import audio_reference
+
+    refs = audio_reference(Path(__file__).resolve().parents[1] / "docs/filobass-pause.csv")
+    assert len(refs) == 48
+    labels = [tag for intervals in refs.values() for _, _, tag in intervals]
+    assert (labels.count("rest"), labels.count("continuous"), labels.count("uncertain")) == (78, 48, 17)
+
+
+def test_short_damping_survives_pitch_bleed_and_keeps_attacks():
+    from ghepensai.notation.bass import _short_rest, refine_releases
+
+    for length in (8, 10, 14):
+        following = Note(36, .40, .80, 90, .85)
+        energy = np.ones(81)
+        end = 40 - length
+        energy[end:38] = .08
+        # Anche con un residuo ai bordi e una fine tardiva di pYIN.
+        energy[end:end + 2] = [.4, .25]
+        for late in (.34, .40):
+            notes = [Note(36, 0, late, 70, .8), following]
+            assert _short_rest(*notes, energy) == Note(36, 0, end / 100, 70, .8)
+            # A 140 ms il filtro precedente ha già aperto una pausa a 130 ms
+            # sul secondo frame del decadimento. Quel confine rimane invariato.
+            expected = .27 if length == 14 else end / 100
+            assert refine_releases(notes, energy, lambda: None) == [
+                Note(36, 0, expected, 70, .8), following
+            ]
+
+
+def test_short_rest_requires_a_quiet_core_and_two_clear_notes():
+    from ghepensai.notation.bass import _short_rest
+
+    left = Note(36, 0, .4, 70, .8)
+    right = Note(38, .4, .7, 85, .9)
+    energy = np.ones(71)
+    energy[30:38] = .10
+    energy[34] = .55
+    assert _short_rest(left, right, energy) == left
+    energy[34] = .10
+    energy[40:] = .2
+    assert _short_rest(left, right, energy) == left
+    energy[40:] = 1
+    for end in (.32, .25, .20):
+        existing = Note(36, 0, end, 70, .8)
+        assert _short_rest(existing, right, energy) == existing

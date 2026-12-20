@@ -41,7 +41,7 @@ def test_web_job_reports_download_bytes(tmp_path, monkeypatch, manual):
             return target
 
         monkeypatch.setattr(manager, "download_model", acquire)
-        monkeypatch.setattr(manager, "is_model_downloaded", lambda _: False)
+        monkeypatch.setattr(manager, "_single_file", lambda _: target)
         monkeypatch.setattr("ghepensai.server.scores.run_bass", lambda *args: None)
 
         # Osserva il callback del job a trasferimento realmente in corso.
