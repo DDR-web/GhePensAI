@@ -18,10 +18,14 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 from ghepensai import config
 from ghepensai.hardware import HardwareBackendManager
