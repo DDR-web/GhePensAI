@@ -3,7 +3,7 @@ GhePensAI Studio v3.0 — Modelli Dati Condivisi (Pydantic v2)
 ============================================================
 Contratti tipizzati che fluiscono tra i moduli della pipeline e il backend FastAPI:
   - Fase 1: Canzoniere AI (2-stem, Beat This!, Neural BTC Top-3, Qwen3-ASR, AlignedChord)
-  - Fase 2 (pronto): Sala Prove Mini-Mixer (MixerState, StemChannelState)
+  - Fase 2 (pronto): Mixer (MixerState, StemChannelState)
   - Fase 3 (pronto): Spartiti & Tablature (InstrumentScoreMeta)
   - Progetto persistito unificato: SongProject
 """
@@ -221,12 +221,12 @@ class SongSheet(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# FASE 2 & FASE 3 READY — Contratti Mini-Mixer, Spartiti & Progetto Unificato
+# FASE 2 & FASE 3 READY — Contratti Mixer, Spartiti & Progetto Unificato
 # ---------------------------------------------------------------------------
 
 
 class StemChannelState(BaseModel):
-    """Stato di un canale nel Mini-Mixer da Sala Prove (Fase 2)."""
+    """Stato di un canale nel Mixer (Fase 2)."""
 
     stem_name: str = Field(..., description="vocals | guitar | bass | drums | piano | other")
     volume_db: float = Field(default=0.0, ge=-60.0, le=12.0)
@@ -242,7 +242,7 @@ class StemChannelState(BaseModel):
 
 
 class MixerState(BaseModel):
-    """Configurazione complessiva del Mini-Mixer per il progetto (Fase 2)."""
+    """Configurazione complessiva del Mixer per il progetto (Fase 2)."""
 
     preset: str = Field(default="clean_demo")
     target_lufs: float = Field(default=-14.0, ge=-24.0, le=-6.0)
@@ -252,7 +252,7 @@ class MixerState(BaseModel):
 
 
 class MixerSession(BaseModel):
-    """Sessione persistita del Sala Prove Mini-Mixer (6-stem + De-Reverb + stato DSP)."""
+    """Sessione persistita del Mixer (6-stem + De-Reverb + stato DSP)."""
 
     session_id: str
     title: str

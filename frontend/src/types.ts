@@ -1,7 +1,7 @@
 export type NotationMode = 'en' | 'it';
 export type VocabMode = 'full' | 'simplified';
 export type PerformanceTier = 'studio' | 'portable';
-export type StudioTab = 'mixer' | 'songbook' | 'scores';
+export type StudioTab = 'montage' | 'mixer' | 'songbook' | 'scores';
 export type AudioStemSource = 'original' | 'vocals' | 'instrumental';
 export type MixerStemName = 'vocals' | 'guitar' | 'bass' | 'drums' | 'piano' | 'other';
 export type MixerAudioFormat = 'mp3' | 'wav' | 'flac';
@@ -176,7 +176,7 @@ export interface SongProject {
 }
 
 // ---------------------------------------------------------------------------
-// FASE 2 (Step 1 Utente) — Sala Prove Mini-Mixer
+// FASE 2 — Mixer
 // ---------------------------------------------------------------------------
 
 export interface StemChannelState {
@@ -239,6 +239,7 @@ export interface MixerSession {
 }
 
 export interface ScoreSummary {
+  tuning?: string;
   score_id: string;
   title: string;
   created_at: string;

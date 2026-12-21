@@ -5,8 +5,13 @@ import { Info as Icon } from 'lucide-react';
 export const tips = {
   studio: [
     'GhePensAI Studio',
-    'Una prova registrata con la band può diventare una base per esercitarti, un canzoniere sincronizzato o uno spartito per basso. Puoi usare i tre moduli anche separatamente.',
+    'Una prova registrata con la band può diventare una base per esercitarti, un canzoniere sincronizzato o uno spartito per basso. Puoi usare i quattro moduli anche separatamente.',
     'L’audio resta sul tuo computer. La connessione serve per scaricare modelli, cercare aggiornamenti o recuperare testi online su richiesta.',
+  ],
+  montage: [
+    'Taglia & Monta',
+    'Trascina sulla forma d’onda per selezionare. Con Dividi crei brani da riordinare o esportare in uno ZIP. I silenzi vanno confermati manualmente.',
+    'La tonalità in semitoni modifica l’audio anche per Mixer e Spartiti. Velocità e loop valgono solo per l’ascolto. Le modifiche si salvano in locale, gli originali restano intatti.',
   ],
   songbook: [
     'Canzoniere AI',
@@ -79,9 +84,9 @@ export const tips = {
     'La barra principale segue le fasi del lavoro. Quella di download conta i dati ricevuti. Il programma controlla le richieste di arresto tra una fase e l’altra e durante l’analisi delle note.',
   ],
   mixer: [
-    'Sala Prove Mini-Mixer',
+    'Mixer',
     'Carica una registrazione per separare voce, batteria, basso, chitarra, piano e altri suoni. Regola i volumi, attenua il rumore nelle pause e riduci il riverbero della stanza.',
-    'Silenzia il tuo strumento per esercitarti. Esporta la base Minus-One, il mix completo o le singole tracce in WAV o in un archivio ZIP.',
+    'Silenzia il tuo strumento per esercitarti. Esporta la base Minus-One, il mix completo o le singole tracce in WAV, FLAC o MP3. Puoi riunire le tracce in uno ZIP.',
   ],
   preset: [
     'Preset',
@@ -180,7 +185,7 @@ export const tips = {
   ],
   source: [
     'Sorgente del basso',
-    'Per un brano con tutti gli strumenti scegli Brano intero. Se hai registrato solo il basso, scegli Basso isolato. Dal Mixer riapre una traccia già separata.',
+    'Per un brano con tutti gli strumenti scegli Brano intero. Se hai registrato solo il basso, scegli Basso isolato. Dal Mixer riapre una traccia già separata. Spartito → TAB legge PDF, foto e MusicXML senza modelli audio.',
     'Con il brano intero il ritmo viene dal mix e le note dalla traccia di basso. Dal Mixer si usa il basso prima degli effetti e, per il ritmo, il mix o la batteria se disponibili.',
   ],
   pitch: [

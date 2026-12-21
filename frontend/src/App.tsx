@@ -36,6 +36,7 @@ import type {
 } from './types';
 import { AudioPlayerBar } from './components/AudioPlayerBar';
 import { LyricsEditorModal } from './components/LyricsEditorModal';
+import { Montage } from './components/Montage';
 import { MixerConsole } from './components/MixerConsole';
 import { ModelManagerModal } from './components/ModelManagerModal';
 import { ScoreWorkspace } from './components/ScoreWorkspace';
@@ -63,6 +64,8 @@ export default function App() {
   const [sysInfo, setSysInfo] = useState<SystemInfo | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<SongProject | null>(null);
+  const [mixerInput,setMixerInput]=useState<File|null>(null);
+  const [scoreInput,setScoreInput]=useState<File|null>(null);
   const [bassHandoff, setBassHandoff] = useState<{ id: string } | null>(null);
   const [mixerHandoff, setMixerHandoff] = useState<{ sessionId?: string | null; jobId?: string | null }>(
     {},
@@ -82,8 +85,8 @@ export default function App() {
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
 
   // Songbook display controls
-  const [lightMode, setLightMode] = useState(false);
-  const [vocabMode, setVocabMode] = useState<VocabMode>('full');
+  const lightMode = prefs.songLight;
+  const vocabMode = prefs.vocabMode;
   const [semitones, setSemitones] = useState(0);
 
   // Modals
@@ -617,7 +620,13 @@ export default function App() {
           available={!!updateInfo?.update_available}
         />
         <div className="work">
+          <Montage active={activeTab==='montage'} send={(file,target)=>{
+            if(target==='mixer'){setMixerHandoff({});setMixerInput(file)}
+            else {setBassHandoff(null);setScoreInput(file)}
+            setActiveTab(target)
+          }}/>
           <ScoreWorkspace
+            montageFile={scoreInput}
             active={activeTab === 'scores'}
             handoff={bassHandoff}
             sysInfo={sysInfo}
@@ -625,6 +634,7 @@ export default function App() {
           />
           <div hidden={activeTab !== 'mixer'} className="h-full min-w-0">
             <MixerConsole
+              montageFile={mixerInput}
               active={activeTab === 'mixer'}
               sysInfo={sysInfo}
               songbookProjects={projects}
@@ -864,7 +874,7 @@ export default function App() {
                                 <button
                                   onClick={(e) => handleOpenInMixer(p.project_id, e)}
                                   className="rounded p-1 text-zinc-400 hover:bg-brand/20 hover:text-brand"
-                                  title="Apri nel Sala Prove Mixer (6-Stem)"
+                                  title="Apri nel Mixer (6-Stem)"
                                 >
                                   <Sliders className="h-3.5 w-3.5" />
                                 </button>
@@ -897,9 +907,9 @@ export default function App() {
                         notation={notation}
                         vocabMode={vocabMode}
                         semitones={semitones}
-                        onToggleLightMode={() => setLightMode((v) => !v)}
+                        onToggleLightMode={() => update({songLight: !lightMode})}
                         onNotationChange={setNotation}
-                        onVocabModeChange={setVocabMode}
+                        onVocabModeChange={(vocabMode) => update({vocabMode})}
                         onSemitonesChange={setSemitones}
                         onSeekAndPlay={handleSeekAndPlay}
                         onPatchChord={async (payload) => {

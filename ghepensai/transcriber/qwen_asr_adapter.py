@@ -421,7 +421,7 @@ class Qwen3ASRAdapter:
         if Path(repo_id).is_dir():
             return repo_id
         # Preferisci la copia acquisita dal gestore prima della cache HF globale.
-        from ghepensai.download_progress import progress_sink, snapshot_download
+        from ghepensai.download_progress import QWEN_FILES, progress_sink, snapshot_download
         from huggingface_hub.errors import LocalEntryNotFoundError
         for cache in (str(config.MODELS_DIR / "hf"), None):
             try:
@@ -429,7 +429,9 @@ class Qwen3ASRAdapter:
             except LocalEntryNotFoundError:
                 continue
         if progress_sink.get() is not None:
-            return snapshot_download(repo_id, cache_dir=str(config.MODELS_DIR / "hf"))
+            return snapshot_download(
+                repo_id, cache_dir=str(config.MODELS_DIR / "hf"), allow_patterns=list(QWEN_FILES)
+            )
         return repo_id
 
     def _load_aligner(self):

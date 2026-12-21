@@ -5,7 +5,7 @@ Ottimizzazione architetturale v3.0:
   - Per il **Canzoniere (Fase 1)** esegue un solo passaggio 2-stem (`vocals` + `instrumental`):
       * Tier STUDIO:   `Mel-Band RoFormer` (isolamento vocale SOTA, zero bleeding).
       * Tier PORTABLE: `Kim_Vocal_2.onnx` (ONNX veloce, leggero su CPU/DirectML).
-  - Per il **Mini-Mixer (Fase 2) e Spartiti (Fase 3)** espone `separate_6stems()`
+  - Per il **Mixer (Fase 2) e Spartiti (Fase 3)** espone `separate_6stems()`
     on-demand (`BS-Roformer-SW.ckpt` su GPU Studio / `htdemucs_6s` fallback).
   - Fallback trasparente su `DemucsAdapter("htdemucs")` se `audio-separator` non
     è disponibile o i pesi non sono scaricabili offline.
@@ -113,7 +113,7 @@ class SmartAudioSeparator:
     ) -> tuple[dict[str, str], str]:
         """
         Estrae 6 tracce (vocals, drums, bass, guitar, piano, other) on-demand
-        per il Mini-Mixer da Sala Prove (Fase 2) e gli Spartiti/Tab (Fase 3).
+        per il Mixer (Fase 2) e gli Spartiti/Tab (Fase 3).
 
         Returns:
             `(stems_dict, engine_tag)` dove `stems_dict` mappa i nomi canonici
@@ -345,6 +345,8 @@ class SmartAudioSeparator:
         try:
             if model_filename != config.MDX_PORTABLE_2STEM:
                 self._studio_device(sep, hw)
+            elif hw.accelerator == AcceleratorType.DIRECTML:
+                sep.torch_device = sep.torch_device_dml = hw.torch_device
             sep.load_model(model_filename=model_filename)
             out_files = sep.separate(str(audio_info.wav_path))
         finally:
@@ -403,6 +405,8 @@ class SmartAudioSeparator:
         try:
             if model_filename != config.MDX_PORTABLE_2STEM:
                 self._studio_device(sep, hw)
+            elif hw.accelerator == AcceleratorType.DIRECTML:
+                sep.torch_device = sep.torch_device_dml = hw.torch_device
             sep.load_model(model_filename=model_filename)
             out_files = sep.separate(str(audio_info.wav_path))
         finally:

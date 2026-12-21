@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Scissors,
   PanelLeft,
   AudioLines,
   BookOpen,
@@ -21,21 +22,24 @@ const colors = { accent: '#ffd300', base: '#101011', panel: '#19191b' };
 const defaults = {
   ...colors,
   reduce: false,
+  beatSnap: true,
+  songLight: false,
+  vocabMode: 'full' as 'full' | 'simplified',
   large: false,
-  start: 'mixer' as StudioTab,
+  start: 'montage' as StudioTab,
   advanced: false,
   mixerTier: 'auto' as PerformanceTier | 'auto',
   scoreTier: 'auto' as PerformanceTier | 'auto',
   songTier: 'auto' as PerformanceTier | 'auto',
   neural: true,
-  songNeural:true,
+  songNeural: true,
   snapMs: 140,
   asr: 'whisper' as AsrEngine,
   notation: 'en' as NotationMode,
   language: 'auto',
 };
 type Preferences = typeof defaults;
-const key = 'ghepensai.preferences.v1';
+const key = 'ghepensai.preferences.v2';
 export function analysisSettings(p: Preferences) {
   return p.advanced ? p : defaults;
 }
@@ -44,22 +48,83 @@ export const StudioContext = createContext({
   prefs: defaults,
   update: (_patch: Partial<Preferences>) => {},
 });
-export function usePreferences() {
-  const [prefs, setPrefs] = useState<Preferences>(() => {
-    try {
-      const data = JSON.parse(localStorage.getItem(key) || '{}');
-      const saved = { ...defaults, ...data };
-      if (
-        !['mixer', 'scores', 'songbook'].includes(saved.start) ||
-        ![saved.accent, saved.base, saved.panel].every((c) => /^#[a-f0-9]{6}$/i.test(c))
-      )
-        return defaults;
-      return saved;
-    } catch {
-      return defaults;
-    }
+let initial = defaults;
+let unavailable = false;
+
+async function writePreferences(patch: Partial<Preferences>, initialize = false): Promise<Preferences> {
+  const response = await fetch('/api/preferences' + (initialize ? '?initialize=true' : ''), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+    keepalive: true,
   });
-  const [unsaved, setUnsaved] = useState(false);
+  if (!response.ok) throw new Error('Preferenze non salvate');
+  return response.json();
+}
+
+function legacyPreferences() {
+  try {
+    const current = localStorage.getItem(key);
+    const data = JSON.parse(current ?? localStorage.getItem('ghepensai.preferences.v1') ?? '{}');
+    const saved = { ...defaults };
+    for (const field of Object.keys(defaults) as (keyof Preferences)[]) {
+      if (typeof data?.[field] === typeof defaults[field]) Object.assign(saved, { [field]: data[field] });
+    }
+    if ((!current && saved.start === 'mixer') || !modules.some((m) => m.id === saved.start))
+      saved.start = defaults.start;
+    for (const k of ['accent', 'base', 'panel'] as const) {
+      if (!/^#[a-f0-9]{6}$/i.test(saved[k])) saved[k] = defaults[k];
+    }
+    saved.beatSnap = localStorage.getItem('montage.snap') !== 'off';
+    return saved;
+  } catch {
+    return defaults;
+  }
+}
+
+// Resolve the startup tab before mounting App, so no other workspace flashes or starts work.
+export async function loadPreferences() {
+  try {
+    const response = await fetch('/api/preferences', { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    initial = (await response.json()) ?? (await writePreferences(legacyPreferences(), true));
+  } catch {
+    initial = legacyPreferences();
+    unavailable = true;
+  }
+}
+
+export function usePreferences() {
+  const [prefs, setPrefs] = useState(initial);
+  const [unsaved, setUnsaved] = useState(unavailable);
+  const pending = useRef<Partial<Preferences>>({});
+  const saving = useRef(false);
+  async function flush() {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      while (Object.keys(pending.current).length) {
+        const patch = pending.current;
+        pending.current = {};
+        try {
+          const saved = await writePreferences(patch);
+          setPrefs({ ...saved, ...pending.current });
+          setUnsaved(false);
+        } catch {
+          pending.current = { ...patch, ...pending.current };
+          setUnsaved(true);
+          break;
+        }
+      }
+    } finally {
+      saving.current = false;
+    }
+  }
+  function update(patch: Partial<Preferences>) {
+    setPrefs((p) => ({ ...p, ...patch }));
+    Object.assign(pending.current, patch);
+    void flush();
+  }
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.style.setProperty('--accent', prefs.accent);
@@ -79,15 +144,7 @@ export function usePreferences() {
     root.classList.toggle('reduce', prefs.reduce);
     root.style.fontSize = prefs.large ? '18px' : '16px';
   }, [prefs.accent, prefs.panel, prefs.base, prefs.reduce, prefs.large]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, JSON.stringify(prefs));
-      setUnsaved(false);
-    } catch {
-      setUnsaved(true);
-    }
-  }, [prefs]);
-  return { prefs, unsaved, update: (patch: Partial<Preferences>) => setPrefs((p) => ({ ...p, ...patch })) };
+  return { prefs, unsaved, update };
 }
 function brightness(hex: string) {
   const [r, g, b] = [1, 3, 5]
@@ -97,8 +154,14 @@ function brightness(hex: string) {
 }
 export const modules = [
   {
+    id: 'montage',
+    label: 'Taglia & Monta',
+    icon: Scissors,
+    description: 'Scegli cosa tenere della prova, cambia tonalità e prepara il brano per il Mixer.',
+  },
+  {
     id: 'mixer',
-    label: 'Sala Prove',
+    label: 'Mixer',
     icon: SlidersVertical,
     description: 'Separa il brano in 6 tracce e crea la tua base per esercitarti.',
   },
@@ -112,7 +175,7 @@ export const modules = [
     id: 'scores',
     label: 'Spartiti & Tab',
     icon: FileMusic,
-    description: 'Trascrivi la linea di basso e ascolta le note sul pentagramma.',
+    description: 'Trascrivi il basso da audio o converti uno spartito in tablatura.',
   },
 ] as const;
 type Actions = { models: () => void; setlist: () => void; power: () => void; version: () => void };
@@ -137,7 +200,12 @@ export function Navigation({
   useEffect(() => {
     if (page) dialog.current?.showModal();
   }, [page]);
-  const currentTier=analysisSettings(prefs)[active==='mixer'?'mixerTier':active==='songbook'?'songTier':'scoreTier'];
+  const currentTier =
+    active === 'montage'
+      ? 'auto'
+      : analysisSettings(prefs)[
+          active === 'mixer' ? 'mixerTier' : active === 'songbook' ? 'songTier' : 'scoreTier'
+        ];
   const tools = [
     [ListMusic, 'Scaletta PDF', actions.setlist],
     [HardDrive, 'Modelli AI', actions.models],
@@ -187,7 +255,7 @@ export function Navigation({
             <div title={sys.short_badge}>
               <Cpu size={16} />
               <span>{sys.short_badge}</span>
-              <b>{currentTier==='auto'?sys.tier:currentTier}</b>
+              <b>{currentTier === 'auto' ? sys.tier : currentTier}</b>
             </div>
           )}
           <button
@@ -196,7 +264,7 @@ export function Navigation({
             title="Controlla aggiornamenti"
           >
             <DownloadCloud />
-            <span>{available ? 'Aggiorna Studio' : sys?.version || 'v0.7.0-beta'}</span>
+            <span>{available ? 'Aggiorna Studio' : sys?.version || 'v0.8.0-beta'}</span>
           </button>
           <button
             aria-label="Spegni Studio"
@@ -248,8 +316,8 @@ export function Navigation({
               <>
                 <p role="status">
                   {unsaved
-                    ? 'Memoria del browser non disponibile. Modifiche valide per questa sessione.'
-                    : 'Le modifiche si salvano automaticamente in questo browser.'}
+                    ? 'Salvataggio locale non disponibile. Controlla settings/preferences.json e i permessi della cartella.'
+                    : 'Le modifiche si salvano in settings/preferences.json e valgono per tutti i browser di questa installazione.'}
                 </p>
                 <h3>Aspetto</h3>
                 <div className="swatches">
@@ -262,9 +330,7 @@ export function Navigation({
                   ).map(([name, c]) => (
                     <button
                       key={name}
-                      aria-pressed={Object.entries(c).every(
-                        ([k, v]) => prefs[k as keyof Preferences] === v,
-                      )}
+                      aria-pressed={Object.entries(c).every(([k, v]) => prefs[k as keyof Preferences] === v)}
                       onClick={() => update(c)}
                     >
                       <i style={{ background: c.accent }} />
@@ -357,9 +423,7 @@ export function Navigation({
                           <option value="studio">
                             {k === 'songTier' ? 'Mel-Band RoFormer' : 'BS-RoFormer SW'}
                           </option>
-                          <option value="portable">
-                            {k === 'songTier' ? 'Kim Vocal 2' : 'HTDemucs 6s'}
-                          </option>
+                          <option value="portable">{k === 'songTier' ? 'Kim Vocal 2' : 'HTDemucs 6s'}</option>
                         </select>
                       </label>
                     ))}
@@ -407,8 +471,8 @@ export function Navigation({
                       />
                     </label>
                     <p>
-                      Whisper è predefinito per entrambi i profili. Qwen usa il suo allineatore. La
-                      riduzione del riverbero segue il profilo del Mixer.
+                      Whisper è predefinito per entrambi i profili. Qwen usa il suo allineatore. La riduzione
+                      del riverbero segue il profilo del Mixer.
                     </p>
                   </section>
                 )}
@@ -436,15 +500,7 @@ export function Navigation({
     </>
   );
 }
-function ColorField({
-  value,
-  label,
-  change,
-}: {
-  value: string;
-  label: string;
-  change: (v: string) => void;
-}) {
+function ColorField({ value, label, change }: { value: string; label: string; change: (v: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const valid = /^#[a-f\d]{6}$/i.test(draft);
@@ -485,15 +541,7 @@ export const LANGUAGES = [
 
 const languages = LANGUAGES.map((l) => [l.code, l.label]);
 
-export function LibraryToggle({
-  title,
-  busy,
-  module,
-}: {
-  title: string;
-  busy: boolean;
-  module: StudioTab;
-}) {
+export function LibraryToggle({ title, busy, module }: { title: string; busy: boolean; module: StudioTab }) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [title]);
   useEffect(() => {

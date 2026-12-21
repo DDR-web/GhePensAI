@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "0.7.0b0"
+version = "0.8.0b0"
 description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -16,10 +16,7 @@ keywords = ["music", "chord-detection", "speech-to-text", "MIR", "qwen3-asr", "r
 dependencies = [
     # ── Core ML & Audio Separation ──────────────────────────────────────────
     "torch>=2.1.0",
-    "torchaudio>=2.1.0; sys_platform != 'win32' or platform_machine not in 'AMD64,x86_64' or python_version >= '3.13'",
-    # DirectML 0.2.5 richiede torch 2.4.1 e offre wheel Windows x64 fino a Python 3.12.
-    "torch-directml==0.2.5.dev240914; sys_platform == 'win32' and platform_machine in 'AMD64,x86_64' and python_version < '3.13'",
-    "torchaudio==2.4.1; sys_platform == 'win32' and platform_machine in 'AMD64,x86_64' and python_version < '3.13'",
+    "torchaudio>=2.1.0",
     "demucs>=4.0.0",
     # 0.45 usa onnx-weekly e onnx2torch-py313 ed è compatibile con macOS 13 arm64.
     "audio-separator>=0.45.0",
@@ -28,7 +25,7 @@ dependencies = [
     "ml-collections>=0.1.1",
     "rotary-embedding-torch>=0.6.1,<0.7.0",
 
-    # ── Phase 2 Mini-Mixer DSP & Loudness ───────────────────────────────────
+    # ── Phase 2 Mixer DSP & Loudness ───────────────────────────────────
     "pedalboard>=0.9.10",
     "pyloudnorm>=0.1.1",
 
@@ -51,7 +48,6 @@ dependencies = [
     "soundfile>=0.12.1",
     "pydub>=0.25.1",
     "audioop-lts>=0.2.1; python_version >= '3.13'",
-    "ffmpeg-python>=0.2.0",
 
     # ── Local Studio Server (FastAPI) & HTTP ────────────────────────────────
     "fastapi>=0.115.0",
@@ -78,6 +74,11 @@ dependencies = [
 ghepensai = "ghepensai.cli:main"
 
 [project.optional-dependencies]
+# DirectML richiede torch 2.4.1. Non imporlo agli ambienti CUDA o ROCm.
+directml = [
+    "torch-directml==0.2.5.dev240914; sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64') and python_version < '3.13'",
+    "torchaudio==2.4.1; sys_platform == 'win32' and (platform_machine == 'AMD64' or platform_machine == 'x86_64') and python_version < '3.13'",
+]
 dev = [
     "pytest>=8.1.0",
     "pytest-cov>=5.0.0",

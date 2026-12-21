@@ -1,3 +1,5 @@
+import { ExportButton } from './ExportButton';
+import { ScoreImport, SequenceEditor } from './ScoreImport';
 import {Heading} from './WorkspaceIntro';
 import {useContext} from 'react';
 import {analysisSettings,LibraryToggle,StudioContext} from './Studio';
@@ -7,7 +9,6 @@ import { BassClef, StaffSymbol, staffLayout } from './BassStaff';
 import { Info } from './Info';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownToLine,
   AudioLines,
   Check,
   Drum,
@@ -32,6 +33,7 @@ const sources = [
   ['mix', 'Brano intero'],
   ['bass', 'Basso isolato'],
   ['mixer', 'Dal Mixer'],
+  ['sheet', 'Spartito → TAB'],
 ] as const;
 const scoreSteps = [
   { key: 'download', label: 'Modelli' },
@@ -190,7 +192,7 @@ function Measure({
     <>
       <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="text-zinc-400">
-          {rhythm.engine} · {rhythm.bpm} BPM · {meter}/4 stimato <Info topic="duration" />
+          {rhythm.engine} · {rhythm.bpm} BPM · {meter}/4{rhythm.engine === "Spartito" ? "" : " stimato"} <Info topic="duration" />
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <select
@@ -383,7 +385,7 @@ function BassTab({
   index: number;
   jump: (seconds: number, play?: boolean) => void;
 }) {
-  const [tuning, setTuning] = useState('standard');
+  const [tuning, setTuning] = useState(score.tuning ?? 'standard');
   const tab = score.tabs[tuning];
   const missing = useMemo(() => tab.positions.filter((p) => !p).length, [tab]);
   const size = 12;
@@ -406,36 +408,18 @@ function BassTab({
           onChange={(e) => setTuning(e.target.value)}
         >
           {Object.entries(score.tabs).map(([id, t]) => (
-            <option key={id} value={id}>
+            <option key={id} value={id} disabled={score.separation_engine === "sheet" && t.positions.some(p => !p)}>
               {t.name} · {[...t.labels].reverse().join(' ')}
             </option>
           ))}
         </select>
-        <a
-          className="ml-auto flex items-center gap-1 font-bold text-brand hover:underline"
-          href={`/api/scores/${score.score_id}/tab?tuning=${tuning}`}
-          download
-        >
-          <ArrowDownToLine size={14} /> Scarica TAB (.txt)
-        </a>
-        {score.rhythm && (
-          <a
-            download
-            href={`/api/scores/${score.score_id}/musicxml?tuning=${tuning}`}
-            className="flex items-center gap-1 rounded-lg bg-brand px-3 py-2 font-bold text-black hover:bg-yellow-200"
-          >
-            <ArrowDownToLine size={14} /> MusicXML · MuseScore
-          </a>
-        )}
-        {score.rhythm && (
-          <a
-            download
-            href={`/api/scores/${score.score_id}/gp5?tuning=${tuning}`}
-            className="flex items-center gap-1 rounded-lg bg-brand px-3 py-2 font-bold text-black hover:bg-yellow-200"
-          >
-            <ArrowDownToLine size={14} /> Guitar Pro (.gp5)
-          </a>
-        )}
+        <div className="ml-auto">
+          <ExportButton targets={[{
+            name: score.title, label: 'Spartito',
+            formats: score.rhythm ? ['txt','mid','musicxml','gp5'] : ['txt','mid'],
+            create: f => fetch(`/api/scores/${score.score_id}/${f==='txt'?'tab':f==='mid'?'midi':f}?tuning=${encodeURIComponent(tuning)}`)
+          }]}/>
+        </div>
       </div>
       {score.rhythm ? (
         <Measure
@@ -537,6 +521,9 @@ function BassPlayer({
 }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [now, setNow] = useState(0);
+  const [loop, setLoop] = useState(false);
+  const [a, setA] = useState(0);
+  const [b, setB] = useState(score.duration);
   const [playing, setPlaying] = useState(false);
   const [fullSong, setFullSong] = useState(false);
   const [focus, setFocus] = useState(6);
@@ -568,12 +555,16 @@ function BassPlayer({
     if (!playing) return;
     let frame = 0;
     const tick = () => {
-      if (audio.current) setNow(audio.current.currentTime);
+      const el = audio.current;
+      if (el) {
+        if (loop && (el.currentTime >= b || el.currentTime < a - 0.001)) el.currentTime = a;
+        setNow(el.currentTime);
+      }
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, loop, a, b]);
   useEffect(() => {
     const parent = list.current;
     if (!playing || !parent || index < 0) return;
@@ -623,7 +614,7 @@ function BassPlayer({
           </span>
           <span>{time(note.start)}</span>
           <span>{(note.end - note.start).toFixed(2)} s</span>
-          <span>{Math.round(note.confidence * 100)}%</span>
+          <span>{score.separation_engine === 'sheet' ? 'Spartito' : Math.round(note.confidence * 100) + '%'}</span>
         </button>
       )),
     [score, index, jump],
@@ -658,7 +649,7 @@ function BassPlayer({
           </h3>
           <p className="mt-1 text-xs text-zinc-400">
             {score.note_count} note · {time(score.duration)} ·{' '}
-            {engine === 'mixer'
+            {engine === 'sheet' ? 'Spartito importato · ascolto sintetico' : engine === 'mixer'
               ? 'Dal Mixer'
               : engine === 'isolated'
                 ? 'Basso isolato'
@@ -667,14 +658,6 @@ function BassPlayer({
                   : 'BS-RoFormer SW'}
           </p>
         </div>
-        <a
-          href={base + '/midi'}
-          download
-          className="flex items-center gap-2 rounded-lg bg-brand px-4 py-2 text-sm font-bold text-black hover:bg-yellow-200"
-        >
-          <ArrowDownToLine size={16} />
-          Scarica MIDI
-        </a>{' '}
         <Info topic="midi" />
       </div>
       <div className="my-4 rounded-xl border border-zinc-800 bg-canvas p-3">
@@ -745,6 +728,7 @@ function BassPlayer({
                 switchTrack(mixUrl(0), true);
               } else setFailed(true);
             }}
+            onEnded={() => { if (loop) jump(a, true); }}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
@@ -767,6 +751,18 @@ function BassPlayer({
               </option>
             ))}
           </select>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <button className="rounded-lg bg-zinc-800 px-3 py-2 disabled:opacity-40"
+            disabled={now >= b - 0.05} onClick={() => setA(now)}>Imposta A · {time(a)}</button>
+          <button className="rounded-lg bg-zinc-800 px-3 py-2 disabled:opacity-40"
+            disabled={now <= a + 0.05} onClick={() => setB(now)}>Imposta B · {time(b)}</button>
+          <button className="rounded-lg bg-zinc-800 px-3 py-2 aria-pressed:bg-brand aria-pressed:text-black"
+            aria-pressed={loop} onClick={() => { setLoop(!loop); if (!loop) jump(a, true); }}>
+            Loop A–B
+          </button>
+          <button className="px-2 text-zinc-400 hover:text-white"
+            onClick={() => {setLoop(false); setA(0); setB(score.duration);}}>Azzera</button>
         </div>
         {focusFailed && fullSong && !failed && (
           <p role="status" className="mt-2 text-xs text-amber-300">
@@ -808,14 +804,16 @@ function BassPlayer({
             </div>
           </details>
           <p className="mb-3 text-xs text-zinc-400">
-            Seleziona una nota per ascoltarla nella traccia. I tempi seguono l’esecuzione originale.
+            {engine === 'sheet'
+              ? 'Seleziona una nota per ascoltarla. I tempi seguono i BPM impostati.'
+              : 'Seleziona una nota per ascoltarla nella traccia. I tempi seguono l’esecuzione originale.'}
           </p>
           <div className="grid grid-cols-4 px-3 py-2 text-xs font-semibold text-zinc-400">
             <span>Nota</span>
             <span>Inizio</span>
             <span>Durata</span>
             <span>
-              Affidabilità <Info topic="confidence" />
+              {engine === 'sheet' ? 'Origine' : <>Affidabilità <Info topic="confidence" /></>}
             </span>
           </div>
           <div ref={list} className="max-h-[36vh] overflow-y-auto">
@@ -835,15 +833,18 @@ type Props = {
   active: boolean;
   shortcuts: boolean;
   handoff: { id: string } | null;
+  montageFile?:File|null;
   sysInfo: SystemInfo | null;
 };
-export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
+export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo, montageFile }: Props) {
+  const [editing, setEditing] = useState<string>();
   const [source, setSource] = useState<(typeof sources)[number][0]>('mix');
   const {prefs,update}=useContext(StudioContext);
   const {scoreTier:tier,neural}=analysisSettings(prefs);
   const [upload,setUpload]=useState<number|null>(null);
   const [inputs, setInputs] = useState<{ mix?: File; bass?: File }>({});
-  const file = source === 'mixer' ? null : inputs[source];
+  const importing = source === 'sheet';
+  const file = source === 'mixer' || importing ? null : inputs[source];
   const [session, setSession] = useState('');
   const [sessions, setSessions] = useState<MixerSessionSummary[]>([]);
   const [history, setHistory] = useState<ScoreSummary[]>([]);
@@ -853,6 +854,13 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const busy = sending || !!jobId;
+  useEffect(()=>{
+    if(!montageFile)return;
+    setInputs(old=>({...old,mix:montageFile}));
+    setSource('mix');
+    setScore(null);
+    setError('');
+  },[montageFile]);
   useEffect(() => {
     if (handoff) {
       setSource('mixer');
@@ -952,9 +960,10 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
       setError(message(e));
     }
   }
+  const Editor = score?.rhythm ? ScoreImport : SequenceEditor;
   if (!active) return null;
   return (
-    <section className={score?'editor':'landing'}>
+    <section className={score ? "editor" : importing ? "landing sheet-review" : "landing"}>
         {score&&<LibraryToggle module="scores" title={score.title} busy={busy}/>}
       <aside className="workspace-body space-y-4 overflow-y-auto p-4">
           <Heading id="scores"/>
@@ -982,21 +991,21 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
             ))}
           </div>
           <div className={card}>
-            <h3 className="mb-4 text-base font-bold">
-              Sorgente audio <Info topic="source" />
+            <h3 className="mb-3 text-base font-bold">
+              Sorgente <Info topic="source" />
             </h3>
-            <fieldset disabled={busy} className="min-w-0 space-y-4">
-              <div className="source-tabs flex rounded-lg bg-black/40 p-1" style={{'--slot':sources.findIndex(([id])=>id===source)} as React.CSSProperties}>
+              <div className="source-tabs mb-4 flex rounded-lg bg-black/40 p-1" style={{'--slot':sources.findIndex(([id])=>id===source)} as React.CSSProperties}>
                 {sources.map(([id, label]) => (
                   <button
                     key={id}
+                    disabled={busy}
                     onClick={() => {
                       setSource(id);
                       setError('');
                     }}
                     aria-pressed={source === id}
                     className={
-                      'flex-1 rounded-md py-2 text-xs font-semibold ' +
+                      'min-w-0 flex-1 rounded-md py-2 text-xs font-semibold ' +
                       (source === id ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-white')
                     }
                   >
@@ -1004,6 +1013,13 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                   </button>
                 ))}
               </div>
+            {importing ? <ScoreImport ready={async id => {
+              const result = await api.getScore(id);
+              setHistory(prev => [result, ...prev.filter(s => s.score_id !== id)]);
+              setScore(result);
+              setError('');
+            }}/> : <>
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               {source === 'mixer' ? (
                 <>
                   <select
@@ -1112,12 +1128,13 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
                 {error}
               </p>
             )}
+            </>}
           </div>
           </div><div className={card}>
             <h3 className="mb-3 text-sm font-bold">
               Trascrizioni salvate <Info topic="saved" />
             </h3>
-            {score && (
+            {score && score.separation_engine !== "sheet" && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                 Nuova analisi della traccia salvata · {neural ? 'Beat This!' : 'librosa'}
                 <button
@@ -1165,7 +1182,21 @@ export function ScoreWorkspace({ active, shortcuts, handoff, sysInfo }: Props) {
         <main className="min-w-0 flex-1 md:overflow-y-auto">
           {score ? (
             <div className="p-4">
-              <BassPlayer key={score.score_id} score={score} active={active} shortcuts={shortcuts} />
+              {score.notes.length > 0 && <div className="mb-4">
+                <button className="rounded-lg bg-zinc-800 px-4 py-2 text-sm text-brand"
+                  disabled={busy} onClick={() => setEditing(editing === score.score_id ? undefined : score.score_id)}>
+                  {editing === score.score_id ? 'Chiudi correzioni' : 'Correggi spartito'}
+                </button>
+                {editing === score.score_id && <div className="score-correction mt-3 rounded-xl border border-zinc-700 p-4">
+                  <Editor key={score.score_id} score={score} ready={async id => {
+                    const result = await api.getScore(id);
+                    setHistory(prev => [result, ...prev.filter(s => s.score_id !== id)]);
+                    setEditing(undefined);
+                    setScore(result);
+                  }}/>
+                </div>}
+              </div>}
+              <BassPlayer key={score.score_id} score={score} active={active} shortcuts={shortcuts && editing !== score.score_id} />
             </div>
           ) : (
             null

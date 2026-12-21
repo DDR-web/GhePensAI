@@ -1,4 +1,4 @@
-"""GhePensAI Studio — Phase 2 Sala Prove Mini-Mixer Package (Spotify Pedalboard + LUFS)."""
+"""GhePensAI Studio — Phase 2 Mixer Package (Spotify Pedalboard + LUFS)."""
 
 from ghepensai.mixer.engine import (
     MIXER_PRESETS,

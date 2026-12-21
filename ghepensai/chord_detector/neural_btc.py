@@ -149,7 +149,7 @@ class NeuralBTCChordRecognizer:
         if self._model is not None:
             return
 
-        from ghepensai.download_progress import snapshot_download
+        from ghepensai.download_progress import BTC_FILES, btc_complete, snapshot_download
 
         t0 = time.perf_counter()
         from huggingface_hub.errors import LocalEntryNotFoundError
@@ -159,7 +159,11 @@ class NeuralBTCChordRecognizer:
                 self.repo_id, cache_dir=str(self.cache_dir), local_files_only=True
             ))
         except LocalEntryNotFoundError:
-            repo_root = Path(snapshot_download(self.repo_id, cache_dir=str(self.cache_dir)))
+            repo_root = None
+        if not repo_root or not btc_complete(repo_root):
+            repo_root = Path(snapshot_download(
+                self.repo_id, cache_dir=str(self.cache_dir), allow_patterns=list(BTC_FILES)
+            ))
         if str(repo_root) not in sys.path:
             sys.path.insert(0, str(repo_root))
 

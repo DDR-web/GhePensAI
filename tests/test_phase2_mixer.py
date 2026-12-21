@@ -496,3 +496,27 @@ def test_score_focus_peak_protection_uses_one_gain(tmp_path):
     assert rate == 8000 and data.shape == audio.shape
     assert np.max(np.abs(data)) == pytest.approx(10 ** (-.5 / 20), abs=.00004)
     assert data[0] == pytest.approx(4 * data[-1], abs=.0002)
+
+
+def test_mixer_mp3_bitrate(tmp_path):
+    import shutil
+
+    from ghepensai.mixer.engine import export_single_stem
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("Serve FFmpeg")
+    stems = {"bass": str(_make_tone_wav(tmp_path / "bass.wav", freq=110.0))}
+    state = build_preset_state("rehearsal_fix")
+    sizes = []
+    for bitrate in (128, 320):
+        path = export_single_stem(
+            stems, "bass", state, tmp_path / f"bass-{bitrate}.mp3",
+            audio_format="mp3", bitrate=bitrate, apply_dsp=False,
+        )
+        sizes.append(path.stat().st_size)
+    assert 0 < 2 * sizes[0] < sizes[1]
+    archive = export_stems_zip(
+        stems, state, tmp_path / "tracce.zip", audio_format="mp3", bitrate=128, apply_dsp=False
+    )
+    with zipfile.ZipFile(archive) as bundle:
+        assert bundle.infolist()[0].file_size == sizes[0]

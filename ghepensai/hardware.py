@@ -261,6 +261,10 @@ class HardwareBackendManager:
                 vram_gb = round(getattr(props, "total_memory", 0) / (1024 ** 3), 1)
                 is_rocm = getattr(torch.version, "hip", None) is not None
 
+                if is_rocm and sys.platform == "linux":
+                    from ghepensai.linux_gpu import rocm_name
+                    dev_name = rocm_name(props, dev_name)
+
                 supports_complex = True
                 try:
                     _x = torch.zeros(16, dtype=torch.complex64, device="cuda")
@@ -314,14 +318,15 @@ class HardwareBackendManager:
         # 4. Windows DirectML
         try:
             import torch_directml  # type: ignore[import]
-            dml_dev = torch_directml.device()
+            from ghepensai.windows_gpu import directml_device
+            dml_dev, name, memory = directml_device(torch_directml)
             _t = torch.zeros(2, 2).to(dml_dev)
             del _t
             cls._cached_profile = HardwareProfile(
                 accelerator=AcceleratorType.DIRECTML,
                 torch_device=dml_dev,
-                device_name=torch_directml.device_name(0) if hasattr(torch_directml, "device_name") else "DirectML GPU",
-                vram_gb=0.0,
+                device_name=name,
+                vram_gb=memory,
                 physical_cores=physical_cores,
                 logical_cores=logical_cores,
                 supports_complex_fft=False,

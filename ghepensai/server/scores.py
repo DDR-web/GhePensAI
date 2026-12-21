@@ -62,6 +62,9 @@ def _focus_preview(mix_path: Path, stem_path: Path, target: Path, db: int = 6) -
 
 def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
     root = jobs.store.projects_dir / "_scores"
+    from .sheet_import import register_import
+
+    register_import(app, jobs, root)
     preview_lock = Lock()
 
     def folder(score_id: str) -> Path:

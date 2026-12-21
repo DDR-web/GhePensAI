@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ghepensai import config
-from ghepensai.download_progress import MLX_TURBO
+from ghepensai.download_progress import BTC_FILES, MLX_TURBO, QWEN_FILES, btc_complete
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         source=config.BTC_NEURAL_REPO,
         tier="both",
         role="Riconosce gli accordi e propone fino a tre scelte per ogni cambio",
-        size_mb_approx=25,
+        size_mb_approx=13,
         phase_tag="phase1",
     ),
     "qwen3_asr_1_7b": ModelSpec(
@@ -210,7 +210,7 @@ class ModelManager:
             ids.append("bs_roformer_6stem" if studio else "htdemucs_6s")
         if studio and (operation == "dereverb" or (operation == "mixer" and dereverb)):
             ids.append("dereverb_roformer")
-        if operation == "rhythm" and config.USE_BEAT_THIS:
+        if operation == "rhythm" and neural_beats and config.USE_BEAT_THIS:
             ids.append("beat_this")
         if operation == "songbook":
             ids.append("mel_band_roformer_2stem" if studio else "mdx_fast_2stem")
@@ -244,6 +244,9 @@ class ModelManager:
                     yaml = target.with_name(target.stem.split("_sdr_")[0] + ".yaml")
                 return yaml.is_file() and yaml.stat().st_size > 0
             return True
+        return self._cached_snapshot(spec) is not None
+
+    def _cached_snapshot(self, spec: ModelSpec) -> Path | None:
         for directory in self._snapshots(spec):
             for snapshot in (directory / "snapshots").glob("*"):
                 if not (snapshot / "config.json").is_file() or not (snapshot / "config.json").stat().st_size:
@@ -252,11 +255,9 @@ class ModelManager:
                     required = (["weights.safetensors"] if spec.source == MLX_TURBO
                                 else ["model.bin", "tokenizer.json", "vocabulary.json"])
                 elif spec.id == "btc_neural_170":
-                    required = [
-                        "btc_model_large_voca.pt",
-                        "btc_src/btc_model.py",
-                        "btc_src/features.py",
-                    ]
+                    if btc_complete(snapshot):
+                        return snapshot
+                    continue
                 else:
                     weights = _weight_files(snapshot)
                     if not weights:
@@ -265,8 +266,8 @@ class ModelManager:
                 if all(
                     (snapshot / f).is_file() and (snapshot / f).stat().st_size for f in required
                 ):
-                    return True
-        return False
+                    return snapshot
+        return None
 
     def get_model_disk_bytes(self, model_id: str) -> int:
         spec = self.get_spec(model_id)
@@ -320,6 +321,8 @@ class ModelManager:
                                  mlx=spec.source == MLX_TURBO)
             )
         if spec.provider == "audio_separator":
+            if self.is_model_downloaded(model_id):
+                return self._single_file(spec)
             from ghepensai.download_progress import separator_class
             Separator = separator_class()
 
@@ -335,9 +338,13 @@ class ModelManager:
         if spec.provider == "huggingface":
             from ghepensai.download_progress import snapshot_download
 
+            cached = self._cached_snapshot(spec)
+            if cached:
+                return cached
             snap_path = snapshot_download(
                 repo_id=spec.source,
                 cache_dir=str(self.hf_dir),
+                allow_patterns=list(BTC_FILES if model_id == "btc_neural_170" else QWEN_FILES),
             )
             logger.info("✓ Modello HuggingFace pronto: %s", snap_path)
             return Path(snap_path)

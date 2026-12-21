@@ -1,5 +1,5 @@
 """
-GhePensAI Studio — Zero-DAW Sala Prove Mini-Mixer DSP Engine
+GhePensAI Studio — Zero-DAW Mixer DSP Engine
 =============================================================
 Motore audio C++ (Spotify `pedalboard` JUCE) + normalizzazione loudness `-14 LUFS`
 (`pyloudnorm`) progettato per musicisti e band che vogliono ripulire e bilanciare
@@ -493,8 +493,9 @@ def _write_audio_file(
     sample_rate: int,
     output_path: Path,
     audio_format: str = "wav",
+    bitrate: int = 320,
 ) -> Path:
-    """Esporta array `[2, N]` float32 in WAV (PCM_16), FLAC o MP3 (320 kbps via FFmpeg)."""
+    """Esporta array `[2, N]` float32 in WAV (PCM_16), FLAC o MP3 (kbps selezionabili via FFmpeg)."""
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fmt = audio_format.lower().lstrip(".")
@@ -509,9 +510,8 @@ def _write_audio_file(
         return output_path
 
     if fmt == "mp3":
-        from ghepensai.utils import resolve_ffmpeg_executable
 
-        ffmpeg_bin = resolve_ffmpeg_executable() or "ffmpeg"
+        ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_wav = Path(tmp.name)
         try:
@@ -524,7 +524,7 @@ def _write_audio_file(
                 "-codec:a",
                 "libmp3lame",
                 "-b:a",
-                "320k",
+                f"{bitrate}k",
                 "-loglevel",
                 "error",
                 str(output_path),
@@ -563,6 +563,7 @@ def render_mix(
     dereverbed_stems: Optional[dict[str, str]] = None,
     exclude_stem: Optional[str] = None,
     audio_format: str = "wav",
+    bitrate: int = 320,
     sample_rate: int = 44100,
 ) -> dict:
     """
@@ -634,7 +635,7 @@ def render_mix(
         target_lufs=mixer_state.target_lufs,
         master_gain_db=mixer_state.master_gain_db,
     )
-    final_path = _write_audio_file(mastered, sample_rate, Path(output_path), audio_format=audio_format)
+    final_path = _write_audio_file(mastered, sample_rate, Path(output_path), audio_format=audio_format, bitrate=bitrate)
     return {
         "output_path": str(final_path),
         "duration_seconds": round(mastered.shape[1] / sample_rate, 2),
@@ -654,6 +655,7 @@ def export_stems_zip(
     dereverbed_stems: Optional[dict[str, str]] = None,
     apply_dsp: bool = True,
     audio_format: str = "wav",
+    bitrate: int = 320,
     sample_rate: int = 44100,
 ) -> Path:
     """Impacchetta tutti gli stem separati (grezzi o con DSP applicato) in un archivio `.zip`."""
@@ -672,7 +674,7 @@ def export_stems_zip(
                 out_file = export_single_stem(
                     stems, stem_name, mixer_state, tmp / out_name,
                     dereverbed_stems=dereverbed_stems, apply_dsp=apply_dsp,
-                    audio_format=fmt, sample_rate=sample_rate,
+                    audio_format=fmt, sample_rate=sample_rate, bitrate=bitrate,
                 )
                 zf.write(out_file, arcname=out_name)
                 out_file.unlink()
@@ -688,6 +690,7 @@ def export_single_stem(
     dereverbed_stems: Optional[dict[str, str]] = None,
     apply_dsp: bool = True,
     audio_format: str = "wav",
+    bitrate: int = 320,
     sample_rate: int = 44100,
 ) -> Path:
     """Esporta un singolo strumento isolato (con DSP opzionale e protezione -0.5 dBFS)."""
@@ -727,4 +730,4 @@ def export_single_stem(
     if peak > ceiling:
         stereo *= ceiling / peak
 
-    return _write_audio_file(stereo, sample_rate, Path(output_path), audio_format=audio_format)
+    return _write_audio_file(stereo, sample_rate, Path(output_path), audio_format=audio_format, bitrate=bitrate)

@@ -1,14 +1,11 @@
+import { ExportButton } from './ExportButton';
 import { Info } from './Info';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
-  Download,
   Edit3,
-  FileCode2,
-  FileText,
   Guitar,
-  Loader2,
   Minus,
   Piano,
   Play,
@@ -77,8 +74,6 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
   const [diagramInstrument, setDiagramInstrument] = useState<'guitar' | 'piano'>('guitar');
   const [autoscrollSpeed, setAutoscrollSpeed] = useState(0); // 0 = OFF, 1..5
   const [copied, setCopied] = useState(false);
-  const [exportingPdf, setExportingPdf] = useState(false);
-  const [pdfProgress, setPdfProgress] = useState(0);
   const [capoApplied, setCapoApplied] = useState(false);
   const [hoveredChord, setHoveredChord] = useState<{ en: string; display: string } | null>(null);
   const [editingChord, setEditingChord] = useState<{ chord: AlignedChord; maxLen: number } | null>(
@@ -193,54 +188,6 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
     await navigator.clipboard.writeText(out.join('\n'));
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
-  };
-
-  const handleExportPdf = async () => {
-    if (exportingPdf) return;
-    setExportingPdf(true);
-    setPdfProgress(14);
-    const timer = window.setInterval(() => {
-      setPdfProgress((prev) =>
-        prev < 88 ? Math.min(88, prev + Math.max(2, (88 - prev) * 0.18)) : prev
-      );
-    }, 120);
-
-    try {
-      const url = api.getExportUrl(project.project_id, 'pdf', {
-        notation,
-        semitones,
-        vocabMode,
-      });
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        throw new Error(`Errore generazione PDF (HTTP ${resp.status})`);
-      }
-      const blob = await resp.blob();
-      const disp = resp.headers.get('Content-Disposition') || '';
-      const match = disp.match(/filename="([^"]+)"/i);
-      const fallbackName = `${sheet.title.replace(/[^\w\-]+/g, '_') || project.project_id}.pdf`;
-      const filename = match?.[1] || fallbackName;
-
-      window.clearInterval(timer);
-      setPdfProgress(100);
-
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
-
-      await new Promise((resolve) => window.setTimeout(resolve, 220));
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Errore durante la generazione del PDF');
-    } finally {
-      window.clearInterval(timer);
-      setExportingPdf(false);
-      setPdfProgress(0);
-    }
   };
 
   // In caso di vecchi progetti con intervalli sovrapposti vince l’ultimo attacco.
@@ -646,38 +593,10 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
           </button>
 
           <Info topic="sheet" />
-          <button
-            type="button"
-            disabled={exportingPdf}
-            onClick={handleExportPdf}
-            className="flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1.5 font-bold text-black transition hover:bg-highlight disabled:cursor-wait disabled:opacity-60"
-            title="Genera e scarica il canzoniere in PDF"
-          >
-            {exportingPdf ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Download className="h-3.5 w-3.5" />
-            )}{' '}
-            PDF
-          </button>
-          <a
-            href={api.getExportUrl(project.project_id, 'md', { notation, semitones, vocabMode })}
-            className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
-            }`}
-            title="Scarica Markdown (.md)"
-          >
-            <FileText className="h-3.5 w-3.5" /> MD
-          </a>
-          <a
-            href={api.getExportUrl(project.project_id, 'cho', { notation, semitones, vocabMode })}
-            className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 font-semibold ${
-              lightMode ? 'border-stone-300 bg-white' : 'border-zinc-700 bg-canvas'
-            }`}
-            title="Scarica ChordPro (.cho)"
-          >
-            <FileCode2 className="h-3.5 w-3.5" /> .CHO
-          </a>
+          <ExportButton targets={[{
+            label: 'Canzoniere', name: sheet.title, formats: ['pdf','md','cho'],
+            create: fmt => fetch(api.getExportUrl(project.project_id, fmt as 'pdf'|'md'|'cho', {notation, semitones, vocabMode}))
+          }]}/>
         </div>
       </div>
 
@@ -802,36 +721,7 @@ export const SongbookCanvas: React.FC<SongbookCanvasProps> = ({
         />
       )}
 
-      {/* Full-screen Semi-Transparent Grey Loading Overlay during On-Demand PDF Generation */}
-      {exportingPdf && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/70 backdrop-blur-[2px]"
-        >
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-700/80 bg-surface p-6 text-center shadow-2xl">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand/15 text-brand">
-              <Loader2 className="h-6 w-6 animate-spin" />
-            </div>
-            <p className="text-sm font-black tracking-tight text-white">
-              Generazione PDF in corso...
-            </p>
-            <p className="mt-1 truncate text-xs text-zinc-400">
-              {sheet.title} · {notation === 'it' ? 'Do-Re-Mi' : 'C-D-E'}
-              {semitones !== 0 ? ` (${semitones > 0 ? '+' : ''}${semitones} st)` : ''}
-            </p>
-            <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
-              <div
-                className="h-full rounded-full bg-brand transition-all duration-150 ease-out"
-                style={{ width: `${Math.round(pdfProgress)}%` }}
-              />
-            </div>
-            <p className="mt-2 font-mono text-[11px] font-bold text-brand">
-              {Math.round(pdfProgress)}%
-            </p>
-          </div>
-        </div>
-      )}
+
     </div>
   );
 };

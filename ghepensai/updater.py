@@ -28,6 +28,7 @@ else:
     import tomli as tomllib
 
 from ghepensai import config
+from ghepensai.dependencies import applies, satisfied
 from ghepensai.hardware import HardwareBackendManager
 
 logger = logging.getLogger(__name__)
@@ -263,21 +264,6 @@ def _extract_pkg_name(spec: str) -> str:
     return re.sub(r"[-_.]+", "-", m.group(1)).lower()
 
 
-def _marker_matches_platform(spec: str) -> bool:
-    """Filtro minimale per marker `sys_platform` così non installa pacchetti Windows su Linux."""
-    if ";" not in spec:
-        return True
-    marker = spec.split(";", 1)[1].strip().lower()
-    if "sys_platform" in marker:
-        if "win32" in marker and "==" in marker and sys.platform != "win32":
-            return False
-        if "darwin" in marker and "==" in marker and sys.platform != "darwin":
-            return False
-        if "linux" in marker and "==" in marker and not sys.platform.startswith("linux"):
-            return False
-    return True
-
-
 def _extract_safe_new_deps(old_deps: list[str], new_deps: list[str]) -> list[str]:
     """
     Restituisce solo le nuove dipendenze non-PyTorch/non-GPU aggiunte in `pyproject.toml`.
@@ -288,7 +274,7 @@ def _extract_safe_new_deps(old_deps: list[str], new_deps: list[str]) -> list[str
         clean = spec.strip()
         if not clean or clean in old_set:
             continue
-        if not _marker_matches_platform(clean):
+        if not applies(clean):
             continue
         pkg = _extract_pkg_name(clean)
         if not pkg:
@@ -296,7 +282,8 @@ def _extract_safe_new_deps(old_deps: list[str], new_deps: list[str]) -> list[str
         if any(pkg == pref or pkg.startswith(pref) for pref in PROTECTED_PACKAGE_PREFIXES):
             logger.info("Auto-updater: dipendenza GPU/PyTorch protetta saltata: %s", clean)
             continue
-        safe.append(clean)
+        if clean not in safe:
+            safe.append(clean)
     return safe
 
 
@@ -317,7 +304,7 @@ def apply_update(repo_root: Path = config.PROJECT_ROOT) -> dict:
     """
     Esegue l'aggiornamento sicuro del repository locale da GitHub:
       1. Verifica che la working tree sia pulita.
-      2. Esegue `git fetch origin --tags` e `git pull --ff-only origin main`.
+      2. Aggiorna solo main con fast-forward, senza scaricare tutti i tag.
       3. Installa eventuali nuove dipendenze leggere (mai torch/ROCm/CUDA).
       4. Restituisce i metadati per il riavvio automatico.
     """
@@ -340,11 +327,7 @@ def apply_update(repo_root: Path = config.PROJECT_ROOT) -> dict:
     old_commit = old_rev_res.stdout.strip() if old_rev_res.returncode == 0 else ""
     old_deps = _read_pyproject_deps(root)
 
-    fetch_res = _git("fetch", "origin", "--tags", timeout=30)
-    if fetch_res.returncode != 0:
-        raise RuntimeError(f"Impossibile contattare GitHub (git fetch): {fetch_res.stderr.strip()}")
-
-    pull_res = _git("pull", "--ff-only", "origin", "main", timeout=60)
+    pull_res = _git("pull", "--ff-only", "--no-tags", "origin", "main", timeout=60)
     if pull_res.returncode != 0:
         raise RuntimeError(
             f"Aggiornamento fast-forward non riuscito (git pull): {pull_res.stderr.strip()}"
@@ -353,7 +336,7 @@ def apply_update(repo_root: Path = config.PROJECT_ROOT) -> dict:
     new_rev_res = _git("rev-parse", "--short", "HEAD", timeout=5)
     new_commit = new_rev_res.stdout.strip() if new_rev_res.returncode == 0 else old_commit
     new_deps = _read_pyproject_deps(root)
-    safe_new_deps = _extract_safe_new_deps(old_deps, new_deps)
+    safe_new_deps = [spec for spec in _extract_safe_new_deps(old_deps, new_deps) if not satisfied(spec)]
 
     installed_deps: list[str] = []
     if safe_new_deps:

@@ -46,7 +46,11 @@ from rich.table import Table
 from typing_extensions import Annotated
 
 # La scelta del runtime precede il rilevamento hardware in config.
-if _sys.argv[1:2] in (["studio"], ["process"], ["check"]) and "--help" not in _sys.argv:
+if (
+    _sys.platform in ("linux", "win32")
+    and _sys.argv[1:2] in (["studio"], ["process"], ["check"])
+    and "--help" not in _sys.argv
+):
     from dotenv import load_dotenv
     from ghepensai.whisper_rocm import enable_whisper_rocm
 
@@ -519,7 +523,7 @@ def check() -> None:
         ("audio_separator", "audio-separator",   "Separazione RoFormer / MDX"),
         ("ml_collections",  "ml-collections",    "RoFormer Configs"),
         ("demucs",          "demucs",            "Separazione Fallback"),
-        ("pedalboard",      "pedalboard",        "Sala Prove Mixer DSP (C++)"),
+        ("pedalboard",      "pedalboard",        "Mixer DSP (C++)"),
         ("pyloudnorm",      "pyloudnorm",        "Normalizzazione -14 LUFS"),
         ("beat_this",       "beat-this",         "Beat & Downbeat"),
         ("transformers",    "transformers",      "BTC & Qwen3"),

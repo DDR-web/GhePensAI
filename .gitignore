@@ -30,3 +30,7 @@ Thumbs.db
 *.swo
 
 /.handoff.md
+/.windows/
+/.linux/
+
+/settings/

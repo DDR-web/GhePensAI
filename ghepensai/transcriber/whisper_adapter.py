@@ -760,6 +760,7 @@ class WhisperTranscriber:
         text_segments:  list[str]       = []
         n_segments      = 0
         n_filtered      = 0
+        pending = 0
 
         for segment in segments_generator:
             n_segments += 1
@@ -803,8 +804,22 @@ class WhisperTranscriber:
                     w_start = round(float(word.start), 4)
                     w_end   = round(float(word.end),   4)
                     if w_end <= w_start:
-                        # Correzione: assegna durata minima di 50ms
+                        # Durata provvisoria finché non arriva il successivo tempo valido.
+                        if pending and words[-1].start_time != w_start:
+                            pending = 0
+                        pending += 1
                         w_end = round(w_start + 0.05, 4)
+                    elif pending:
+                        # Whisper può assegnare lo stesso attacco a più parole.
+                        # Riserva fino a 50 ms a ciascuna senza spostare la fine del gruppo.
+                        if words[-1].start_time == w_start:
+                            step = min(0.05, (w_end - w_start) / (pending + 1))
+                            if step >= 0.0001:
+                                for i, prev in enumerate(words[-pending:]):
+                                    prev.start_time = round(w_start + i * step, 4)
+                                    prev.end_time = round(w_start + (i + 1) * step, 4)
+                                w_start = words[-1].end_time
+                        pending = 0
 
                     words.append(WordEvent(
                         start_time=w_start,

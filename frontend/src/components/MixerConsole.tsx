@@ -1,3 +1,4 @@
+import { ExportButton, type ExportTarget } from './ExportButton';
 import {Heading} from './WorkspaceIntro';
 import {analysisSettings,LibraryToggle,StudioContext} from './Studio';
 import {AudioDrop} from './AudioDrop';
@@ -6,7 +7,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
   Disc3,
-  Download,
   Drum,
   FolderOpen,
   Guitar,
@@ -207,6 +207,7 @@ const VerticalGoldFader: React.FC<{
 };
 
 interface MixerConsoleProps {
+  montageFile?:File|null;
   active:boolean;
   sysInfo: SystemInfo | null;
   songbookProjects: ProjectSummary[];
@@ -217,7 +218,7 @@ interface MixerConsoleProps {
 }
 
 export const MixerConsole: React.FC<MixerConsoleProps> = ({
-  active,sysInfo,
+  active,sysInfo,montageFile,
   songbookProjects,
   externalSessionId,
   externalJobId,
@@ -244,11 +245,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
   const [showLogs, setShowLogs] = useState(false);
 
-  // Export & Master Preview & Songbook Handoff state
-  const [rawStems, setRawStems] = useState(false);
-  const [exportFormat, setExportFormat] = useState<MixerAudioFormat>('mp3');
-  const [minusOneStem, setMinusOneStem] = useState<ChannelMeta['key']>('vocals');
-  const [exportingMode, setExportingMode] = useState<string | null>(null);
+  // Master Preview & Songbook Handoff state
   const [sendingToSongbook, setSendingToSongbook] = useState(false);
   const [masterPreviewMeta, setMasterPreviewMeta] = useState<{
     preview_url: string;
@@ -368,7 +365,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
         status: 'queued',
         phase: 'init',
         progress: 0.05,
-        message: 'Preparazione 6-stem nel Sala Prove Mixer...',
+        message: 'Preparazione 6-stem nel Mixer...',
         elapsed_sec: 0,
         logs: [],
         session_id: externalSessionId || null,
@@ -409,7 +406,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
             showToast(
               st.kind === 'mixer_dereverb'
                 ? 'Rimbombo sala prove asciugato con successo!'
-                : '6 tracce separate e pronte nel Mini-Mixer!'
+                : '6 tracce separate e pronte nel Mixer!'
             );
           }
         } else if (st.status === 'failed' || st.status === 'cancelled') {
@@ -507,6 +504,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     }
   };
 
+  useEffect(()=>{
+    if(!montageFile)return;
+    player.pause();
+    setActiveSession(null);
+    handleFilePicked(montageFile);
+    setUploadError('');
+  },[montageFile]);
+
   const handleStartSeparation = async () => {
     if (!selectedFile||upload!==null) return;
     player.pause();
@@ -549,7 +554,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Eliminare questa sessione del Mini-Mixer?')) return;
+    if (!confirm('Eliminare questa sessione del Mixer?')) return;
     await api.deleteMixerSession(sessionId);
     const updated = await refreshSessions();
     if (activeSession?.session_id === sessionId) {
@@ -605,46 +610,27 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
     }
   };
 
-  const handleExport = async (
-    mode: 'mix' | 'minus_one' | 'stems_zip' | 'single_stem',
-    targetStem?: string
-  ) => {
-    if (!activeSession) return;
-    const lockKey = mode === 'single_stem' ? `single_${targetStem}` : mode;
-    setExportingMode(lockKey);
-    try {
-      const blob = await api.exportMixerAudio(activeSession.session_id, {
-        mode,
-        audio_format: exportFormat,
-        exclude_stem: mode === 'minus_one' ? minusOneStem : undefined,
-        target_stem: mode === 'single_stem' ? targetStem : undefined,
-        apply_dsp: mode === 'single_stem' || mode === 'stems_zip' ? !rawStems : true,
-        mixer_state: mixerState,
+  const exportTargets: ExportTarget[] = [];
+  if (activeSession) {
+    const add = (mode: 'mix' | 'stems_zip' | 'minus_one' | 'single_stem', label: string, suffix: string, stem?: string) => {
+      const effects = mode === 'single_stem' || mode === 'stems_zip';
+      exportTargets.push({
+        label, name: activeSession.title + ' - ' + suffix,
+        formats: ['mp3', 'wav', 'flac'], effects, zip: mode === 'stems_zip',
+        create: (format, bitrate, raw) => api.exportMixerAudio(activeSession.session_id, {
+          mode, audio_format: format as MixerAudioFormat, bitrate,
+          exclude_stem: mode === 'minus_one' ? stem : undefined,
+          target_stem: mode === 'single_stem' ? stem : undefined,
+          apply_dsp: !effects || !raw, mixer_state: mixerState,
+        })
       });
-      const safeTitle = activeSession.title.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'mix';
-      const filename =
-        mode === 'stems_zip'
-          ? `${safeTitle}_stems.zip`
-          : mode === 'minus_one'
-          ? `${safeTitle}_senza_${minusOneStem}.${exportFormat}`
-          : mode === 'single_stem' && targetStem
-          ? `${safeTitle}_${targetStem}.${exportFormat}`
-          : `${safeTitle}_mix.${exportFormat}`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      showToast(`Esportato: ${filename}`);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Errore esportazione audio');
-    } finally {
-      setExportingMode(null);
-    }
-  };
+    };
+    add('mix', 'Mix completo', 'mix');
+    add('stems_zip', 'Tutte le tracce · ZIP', 'tracce');
+    const present = CHANNELS.filter(c => activeSession.stems[c.key]);
+    for (const c of present) add('minus_one', 'Minus-One · senza ' + c.name, 'senza ' + c.name, c.key);
+    for (const c of present) add('single_stem', 'Solo ' + c.name, c.name, c.key);
+  }
 
   const handleSendToSongbook = async () => {
     if (!activeSession) return;
@@ -979,7 +965,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-xs font-bold text-brand">
-                  <Sliders className="h-3.5 w-3.5" /> Sala Prove · Mini-Mixer <Info topic="mixer" />
+                  <Sliders className="h-3.5 w-3.5" /> Mixer <Info topic="mixer" />
                 </div>
                 <h2 className="text-2xl font-black tracking-tight text-white">
                   {activeSession.title}
@@ -1096,7 +1082,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 const hasGateActive = (ch.gate_threshold_db ?? -70) > -69;
                 const isGateOpen = player.gateOpen[meta.key] ?? true;
                 const hasDry = Boolean(activeSession?.dereverbed_stems?.[meta.key]);
-                const isDownloadingThis = exportingMode === `single_${meta.key}`;
+
 
                 return (
                   <div
@@ -1112,25 +1098,6 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                         : 'border-zinc-800 bg-surface hover:border-zinc-700'
                     }`}
                   >
-                    {/* Scarica singolo strumento */}
-                    {activeSession && present && (
-                      <button
-                        disabled={exportingMode !== null}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleExport('single_stem', meta.key);
-                        }}
-                        title={`Scarica solo ${meta.name} (${exportFormat.toUpperCase()})`}
-                        className="absolute top-2 right-2 rounded-md border border-zinc-800 bg-zinc-900/90 p-1 text-zinc-400 transition hover:border-brand hover:text-brand disabled:opacity-40"
-                      >
-                        {isDownloadingThis ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-brand" />
-                        ) : (
-                          <Download className="h-3 w-3" />
-                        )}
-                      </button>
-                    )}
-
                     <Icon className={`mb-1.5 h-6 w-6 ${meta.color}`} />
                     <span className="text-xs font-bold text-white">{meta.name}</span>
                     <span className="mt-0.5 font-mono text-[10px] font-bold text-brand">
@@ -1550,107 +1517,14 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
                 </div>
               </div>
 
-              {/* Card 3: Export Mix, Minus-One & Tracce ZIP (-14 LUFS) */}
-              <div className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-surface p-4">
+              <div className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-800 bg-surface p-4">
                 <div>
-                  <div className="flex items-center justify-between">
-                    <p className="flex items-center gap-1.5 text-xs font-bold text-brand">
-                      <Download className="h-3.5 w-3.5" /> Esporta audio <Info topic="mixExport" />
-                    </p>
-                    <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                      {mixerState.target_lufs} LUFS
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-zinc-400">
-                    Scegli il formato. Per creare una base Minus-One seleziona lo strumento da escludere.
+                  <h3 className="text-sm font-bold">File audio <Info topic="mixExport" /></h3>
+                  <p className="mt-2 text-xs leading-relaxed text-zinc-400">
+                    Mix a {mixerState.target_lufs} LUFS, base Minus-One, strumento singolo o archivio ZIP con tutte le tracce.
                   </p>
-
-                  {/* Format selector */}
-                  <div className="mt-3 flex gap-1.5">
-                    {(['mp3', 'wav', 'flac'] as MixerAudioFormat[]).map((fmt) => (
-                      <button
-                        key={fmt}
-                        onClick={() => setExportFormat(fmt)}
-                        className={`flex-1 rounded-lg border py-1 text-[11px] font-bold uppercase transition ${
-                          exportFormat === fmt
-                            ? 'border-brand bg-brand text-black'
-                            : 'border-zinc-800 bg-surface text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        {fmt}
-                      </button>
-                    ))}
-                  </div>
-
-                  <label className="mt-3 flex items-center gap-2 text-xs text-zinc-200">
-                    <input
-                      type="checkbox"
-                      className="accent-brand"
-                      checked={rawStems}
-                      onChange={(e) => setRawStems(e.target.checked)}
-                    />
-                    Tracce singole e ZIP senza effetti
-                  </label>
-                  {rawStems && (
-                    <p className="mt-1 text-[11px] text-zinc-400">
-                      Prima di fader e De-Reverb. Scegli WAV per conservare i file originali.
-                    </p>
-                  )}
-
-                  {/* Minus-One instrument picker */}
-                  <div className="mt-2.5 flex gap-1.5">
-                    <select
-                      value={minusOneStem}
-                      onChange={(e) => setMinusOneStem(e.target.value as ChannelMeta['key'])}
-                      disabled={!activeSession}
-                      className="flex-1 rounded-lg border border-zinc-700 bg-surface px-2 py-1.5 text-[11px] text-white focus:border-brand focus:outline-none disabled:opacity-40"
-                    >
-                      {CHANNELS.map((c) => (
-                        <option key={c.key} value={c.key}>
-                          Senza {c.name} (Minus-One)
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      disabled={!activeSession || exportingMode !== null}
-                      onClick={() => handleExport('minus_one')}
-                      className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-[11px] font-bold text-white hover:border-brand hover:text-brand disabled:opacity-40"
-                    >
-                      {exportingMode === 'minus_one' ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        'Esporta'
-                      )}
-                    </button>
-                  </div>
                 </div>
-
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button
-                    disabled={!activeSession || exportingMode !== null}
-                    onClick={() => handleExport('mix')}
-                    className="flex items-center justify-center gap-1.5 rounded-lg bg-brand py-2 text-xs font-black text-black hover:bg-highlight disabled:opacity-40"
-                  >
-                    {exportingMode === 'mix' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    Mix completo
-                  </button>
-                  <button
-                    disabled={!activeSession || exportingMode !== null}
-                    onClick={() => handleExport('stems_zip')}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 py-2 text-xs font-bold text-zinc-200 hover:border-brand hover:text-brand disabled:opacity-40"
-                  >
-                    {exportingMode === 'stems_zip' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    Tracce ZIP
-                  </button>
-                </div>
+                <ExportButton targets={exportTargets}/>
               </div>
             </div>
           </div>

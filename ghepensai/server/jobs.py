@@ -96,6 +96,20 @@ class PipelineJobManager:
         self._cancel_events: dict[str, threading.Event] = {}
         self._futures: dict[str, Future] = {}
         self._lock = threading.Lock()
+        self._edits = set()
+
+    def submit_edit(self, operation, cancel):
+        """Condivide il worker audio. La risposta HTTP attende il risultato."""
+        with self._lock:
+            self._edits.add(cancel)
+            future = self._executor.submit(operation, cancel)
+
+        def finished(_):
+            with self._lock:
+                self._edits.discard(cancel)
+
+        future.add_done_callback(finished)
+        return future
 
     def _run_with_download_progress(self, job_id, work, /, *args, **kwargs):
         def publish(state):
@@ -154,9 +168,12 @@ class PipelineJobManager:
 
     def has_active_jobs(self) -> bool:
         with self._lock:
-            return any(j.status in ("queued", "running") for j in self._jobs.values())
+            return bool(self._edits) or any(j.status in ("queued", "running") for j in self._jobs.values())
 
     def shutdown(self) -> None:
+        with self._lock:
+            for cancel in self._edits:
+                cancel.set()
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
         except Exception:
@@ -597,7 +614,7 @@ class PipelineJobManager:
                 error=str(exc),
             )
 
-    # ── FASE 2: Sala Prove Mini-Mixer (6-Stem Separation & AI De-Reverb) ──
+    # ── FASE 2: Mixer (6-Stem Separation & AI De-Reverb) ──
 
     def submit_mixer_separation(
         self,
@@ -662,7 +679,7 @@ class PipelineJobManager:
                 phase="load",
                 progress=0.08,
                 message="Caricamento traccia sala prove...",
-                log_line=f"Avvio Sala Prove Mini-Mixer [Tier={resolved_tier.value.upper()}] su {audio_path.name}",
+                log_line=f"Avvio Mixer [Tier={resolved_tier.value.upper()}] su {audio_path.name}",
             )
 
             from ghepensai.mixer.engine import build_preset_state
@@ -691,7 +708,7 @@ class PipelineJobManager:
                 message=(
                     "AI De-Reverb sala prove (asciugatura rimbombo)..."
                     if auto_dereverb
-                    else "Salvataggio sessione Mini-Mixer..."
+                    else "Salvataggio sessione Mixer..."
                 ),
                 log_line=f"✓ Separazione 6-stem ({sep_engine}) completata in {time.perf_counter() - t0:.1f}s: {', '.join(stems_map.keys())}",
             )
@@ -752,7 +769,7 @@ class PipelineJobManager:
                 status="completed",
                 phase="done",
                 progress=1.0,
-                message=f"✓ 6 tracce pronte nel Mini-Mixer in {elapsed:.1f}s!",
+                message=f"✓ 6 tracce pronte nel Mixer in {elapsed:.1f}s!",
                 log_line=f"🎚️ Sessione Mixer '{title}' salvata ({session_id}) in {elapsed:.1f}s.",
                 session_id=session_id,
             )

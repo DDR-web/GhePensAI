@@ -76,6 +76,30 @@ def separator_class():
     return ProgressSeparator
 
 
+BTC_FILES = (
+    "config.json",
+    "btc_model_large_voca.pt",
+    "btc_src/__init__.py",
+    "btc_src/btc_model.py",
+    "btc_src/features.py",
+    "btc_src/transformer_modules.py",
+)
+
+
+def btc_complete(folder: Path) -> bool:
+    # Il marcatore del pacchetto upstream è un file vuoto valido.
+    return all(
+        (folder / name).is_file()
+        and (name == "btc_src/__init__.py" or (folder / name).stat().st_size > 0)
+        for name in BTC_FILES
+    )
+
+
+QWEN_FILES = (
+    "*.safetensors", "*.json", "merges.txt", "*.model", "*.jinja", "vocab.txt",
+)
+
+
 def snapshot_download(repo_id: str, **kwargs):
     from huggingface_hub import snapshot_download as download
 

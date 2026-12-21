@@ -59,6 +59,7 @@ def musicxml(score, tuning):
             child(mark, "beat-unit", "quarter")
             child(mark, "per-minute", rhythm["bpm"])
             child(direction, "sound", tempo=str(rhythm["bpm"]))
+        accidentals = set()
         for j, event in enumerate(bar["events"]):
             idx = event["note"]
             following = bar["events"][j + 1:j + 2]
@@ -90,6 +91,15 @@ def musicxml(score, tuning):
                 child(note, "type", kind)
                 if dotted:
                     child(note, "dot")
+                if idx is not None and "stop" not in ties:
+                    sharp = key % 12 in (1, 3, 6, 8, 10)
+                    natural = key - int(sharp)
+                    if sharp and natural not in accidentals:
+                        child(note, "accidental", "sharp")
+                        accidentals.add(natural)
+                    elif not sharp and natural in accidentals:
+                        child(note, "accidental", "natural")
+                        accidentals.remove(natural)
                 if triplet:
                     mod = child(note, "time-modification")
                     child(mod, "actual-notes", 3)

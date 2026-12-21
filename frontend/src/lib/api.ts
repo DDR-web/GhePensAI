@@ -19,7 +19,7 @@ import type {
   VocabMode,
 } from '../types';
 
-async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(url, init);
   if (!resp.ok) {
     let msg = `HTTP ${resp.status}`;
@@ -220,7 +220,7 @@ export const api = {
     return resp.blob();
   },
 
-  // ── Sala Prove Mini-Mixer API ─────────────────────────────────────────
+  // ── Mixer API ─────────────────────────────────────────
 
   listMixerPresets(): Promise<{ presets: MixerPreset[] }> {
     return apiJson<{ presets: MixerPreset[] }>('/api/mixer/presets');
@@ -312,6 +312,7 @@ export const api = {
     payload: {
       mode: 'mix' | 'minus_one' | 'stems_zip' | 'single_stem';
       audio_format: MixerAudioFormat;
+      bitrate: number;
       exclude_stem?: string;
       target_stem?: string;
       apply_dsp?: boolean;

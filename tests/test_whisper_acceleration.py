@@ -128,3 +128,17 @@ def test_explicit_cpu_skips_setup(monkeypatch):
     with patch.object(rocm, "_prepare") as prepare:
         rocm.enable_whisper_rocm()
         prepare.assert_not_called()
+
+
+@pytest.mark.parametrize("ends", [(1, 1.54), (1, 1, 1.06)])
+def test_whisper_shared_onset_preserves_end(ends):
+    from ghepensai.transcriber.whisper_adapter import WhisperTranscriber
+
+    tokens = [SimpleNamespace(word=" voce", start=1, end=end, probability=.9) for end in ends]
+    segment = SimpleNamespace(text=" voce" * len(tokens), words=tokens, start=1, end=ends[-1])
+    words, _ = WhisperTranscriber()._consume_segments([segment])
+    assert len(words) == len(tokens)
+    assert words[0].start_time == 1
+    assert words[-1].end_time == ends[-1]
+    assert all(w.start_time < w.end_time for w in words)
+    assert all(a.end_time == b.start_time for a, b in zip(words, words[1:]))

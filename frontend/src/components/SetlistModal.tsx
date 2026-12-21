@@ -1,6 +1,7 @@
+import { ExportButton } from './ExportButton';
 import { Info } from './Info';
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, BookOpen, Download, Loader2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { NotationMode, ProjectSummary, VocabMode } from '../types';
 
@@ -20,9 +21,6 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>(projects.map((p) => p.project_id));
   const [title, setTitle] = useState('Setlist Live');
   const [artist, setArtist] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
   const byId = new Map(projects.map((p) => [p.project_id, p]));
 
   const toggle = (pid: string) => {
@@ -37,32 +35,6 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
     const copy = [...selectedIds];
     [copy[idx], copy[next]] = [copy[next], copy[idx]];
     setSelectedIds(copy);
-  };
-
-  const handleCompile = async () => {
-    if (selectedIds.length === 0) return;
-    setBusy(true);
-    setError('');
-    try {
-      const blob = await api.compileSetlist({
-        project_ids: selectedIds,
-        title: title.trim() || 'Setlist',
-        artist_name: artist.trim() || undefined,
-        notation,
-        vocab_mode: vocabMode,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(title.trim() || 'setlist').replace(/\s+/g, '_')}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore compilazione Setlist');
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -109,7 +81,7 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
           </div>
         </div>
 
-        {error && <div className="bg-red-950/60 px-6 py-2 text-xs text-red-300">{error}</div>}
+
 
         <div className="flex-1 overflow-y-auto p-5">
           {projects.length === 0 ? (
@@ -186,14 +158,13 @@ export const SetlistModal: React.FC<SetlistModalProps> = ({
           >
             Chiudi
           </button>
-          <button
-            disabled={busy || selectedIds.length === 0}
-            onClick={handleCompile}
-            className="flex items-center gap-1.5 rounded-lg bg-brand px-5 py-2 text-xs font-bold text-black hover:bg-highlight disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Genera Setlist PDF ({selectedIds.length})
-          </button>
+          <ExportButton disabled={!selectedIds.length} done={onClose} targets={[{
+            label: 'Setlist', name: title.trim() || 'Setlist', formats: ['pdf'],
+            create: () => api.compileSetlist({
+              project_ids: selectedIds, title: title.trim() || 'Setlist',
+              artist_name: artist.trim() || undefined, notation, vocab_mode: vocabMode,
+            })
+          }]}/>
         </div>
       </div>
     </div>

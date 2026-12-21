@@ -201,13 +201,13 @@ class DeviceManager:
             if isinstance(self.preferred_device, torch.device):
                 dml_device = self.preferred_device
             else:
-                dml_device = torch_directml.device()
+                dml_device = torch.device(pref_str) if ":" in pref_str else torch_directml.device()
             _test = torch.zeros(4, 4).to(dml_device)
             del _test
             self.device = dml_device
             self.status = DeviceStatus.DIRECTML
             logger.info(
-                "✓ Device AMD DirectML acquisito: %s (GPU RX 7800XT)", self.device
+                "✓ Device DirectML acquisito: %s", self.device
             )
         except ImportError:
             self._set_cpu(
@@ -264,7 +264,7 @@ class DeviceManager:
         if self.status == DeviceStatus.MPS:
             return "Apple Silicon MPS"
         if self.status == DeviceStatus.DIRECTML:
-            return "AMD DirectML (RX 7800XT)"
+            return f"DirectML ({self.device})"
         return f"CPU ({DEMUCS_CPU_THREADS} thread)"
 
 

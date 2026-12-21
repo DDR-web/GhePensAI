@@ -4,56 +4,208 @@
 
 # GhePensAI Studio
 
-Da una registrazione delle prove ricavi una base per esercitarti, un canzoniere e la parte di basso.
+Trasforma una registrazione audio — ad esempio una prova registrata in sala con la band — in un **mixer** per creare basi, un **canzoniere** con testo e accordi sincronizzati e uno **spartito con tablatura** per il basso.
+
+**Gira interamente sul tuo computer, senza inviare file su internet.**
 
 [![Pre-Release](https://img.shields.io/github/v/release/DDR-web/GhePensAI?include_prereleases&label=Pre-Release&color=FFD300&style=flat-square)](https://github.com/DDR-web/GhePensAI/releases)
 [![Licenza AGPL-3.0-or-later](https://img.shields.io/badge/licenza-AGPL--3.0--or--later-10B981?style=flat-square)](LICENSE)
-[![Stack FastAPI e React 19](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura)
-[![100% locale](https://img.shields.io/badge/100%25-locale-3B82F6?style=flat-square)](#avvio-rapido)
+[![Stack FastAPI e React 19](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura-del-progetto)
+[![100% locale](https://img.shields.io/badge/100%25-locale-3B82F6?style=flat-square)](#come-installarlo-e-avviarlo)
 
 </div>
 
-## Parte 1 — Cosa puoi fare
+---
 
-Apri una registrazione sul tuo computer e scegli da dove iniziare. Puoi usare i tre strumenti anche separatamente.
+## Cos'è GhePensAI Studio
 
-### 1. Sala Prove Mini-Mixer
+GhePensAI Studio è un programma che gira **direttamente sul tuo computer**, senza cloud e senza abbonamenti: i tuoi file audio restano sempre in locale.
 
-Se la voce si perde dietro la batteria, alzala e riascolta il ritornello. Puoi regolare separatamente voce, chitarra, basso, batteria, tastiere e altri suoni, ridurre il rumore nelle pause e attenuare il riverbero della stanza.
+Parti da una qualsiasi registrazione (anche grezza, fatta in sala prove con il telefono o un registratore) e GhePensAI ti mette a disposizione **quattro moduli**, che puoi usare tutti insieme oppure **anche separatamente**:
 
-Per esercitarti, togli il tuo strumento ed esporta la base. Puoi anche salvare il mix completo o le singole tracce.
+1. **Taglia & Monta** — seleziona e riordina parti di una registrazione, cambia tonalità e prepara il brano per il Mixer o gli Spartiti.
+2. **Sala Prove Mini-Mixer** — separa gli strumenti per alzare/abbassare i volumi e creare basi senza il tuo strumento (*Minus-One*).
+3. **Canzoniere AI** — ricava testo e accordi sincronizzati alla musica, pronti da leggere, modificare e stampare.
+4. **Spartiti & Tab (Basso)** — trascrive le note del basso su pentagramma e tablatura.
+
+---
+
+## Avvio ed esportazione
+
+Studio si apre su **Taglia & Monta**. Puoi scegliere un altro modulo in **Impostazioni → All’avvio**.
+
+**Al primo avvio dopo l’aggiornamento** usa il browser, il profilo e l’indirizzo locale abituali, porta inclusa. Studio importa le preferenze precedenti in `settings/preferences.json` nella cartella di GhePensAI. Da quel momento ogni browser o porta che apre la stessa installazione legge il file all’avvio. Le modifiche vengono salvate automaticamente. Il file comprende tema, impostazioni di analisi, modulo iniziale e aggancio ai battiti. Rimane escluso da Git. Per trasferire le preferenze in un’altra installazione, a programma chiuso copia anche questo file.
+
+Ogni modulo ha un pulsante **Esporta**. Scegli contenuto, formato e nome del file. Nei browser compatibili puoi scegliere la cartella al salvataggio. Negli altri browser valgono le impostazioni dei download. Per l’audio puoi usare WAV, FLAC o MP3 a 128, 192, 256 o 320 kbps. La scelta vale anche per le tracce negli archivi ZIP.
+
+## I quattro moduli
+
+### 1. Taglia & Monta
+
+La barra sotto la forma d’onda segue la posizione nell’intero brano a qualsiasi zoom. Mostra tempo trascorso e durata. Passa il puntatore sulla barra per leggere il tempo prima di spostarti. Trascina sulla forma d’onda per selezionare un tratto. **Ctrl+C** copia, **Ctrl+X** taglia e **Ctrl+V** inserisce al cursore. **Canc** o **Backspace** eliminano la selezione conservando gli appunti. **Ctrl+Z** annulla l’ultima modifica e **Ctrl+Maiusc+Z** la ripete. Gli appunti audio valgono per il montaggio aperto.
+
+All’apertura del montaggio l’analisi parte automaticamente. Il pulsante **Battiti** indica i BPM e permette di nascondere le barre grigie. Ogni barra rappresenta un battito, senza distinguere il primo della battuta. Con **Aggancia ai battiti**, attivo di default, il cursore e gli estremi della selezione si allineano a una barra entro 10 pixel. Tieni premuto **Alt** per posizionarti liberamente. Ingrandisci con la rotella e verifica il taglio in loop. Le barre seguono i tagli nella sessione corrente. Se aggiungi audio l’analisi riparte. Fai clic sulla forma d’onda o sul righello e premi **Ascolta** per partire da quel punto.
+
+### 2. Sala Prove Mini-Mixer
+
+Carichi un brano in qualsiasi formato audio. GhePensAI separa le tracce degli strumenti in **6 piste distinte**:
+
+- Voce
+- Chitarra
+- Basso
+- Batteria
+- Tastiere
+- Altri suoni
+
+Puoi regolare il volume di ogni traccia, **ridurre il rumore nelle pause** e **attenuare il riverbero della stanza**. Quando la base suona come vuoi, puoi silenziare il tuo strumento per esercitarti sopra ed esportare:
+
+- la base **Minus-One** (senza lo strumento che hai tolto);
+- il **mix completo**;
+- le **singole tracce** in WAV, FLAC o MP3, anche in un archivio **ZIP**.
 
 ![Le sei tracce di Borgo della Musica nel mixer, con i controlli del volume e degli effetti](assets/screenshot-fase1.png)
 
-### 2. Canzoniere AI
+### 3. Canzoniere AI
 
-Segui il testo mentre ascolti. Gli accordi compaiono sopra le parole e i diagrammi mostrano come suonarli alla chitarra o al piano. Fai clic su una parola per ripartire da lì, oppure salta direttamente al ritornello.
+Carichi un brano in qualsiasi formato audio. GhePensAI isola la voce per **trascrivere le parole cantate con il loro istante esatto**. Contemporaneamente analizza il **ritmo** e gli **accordi** dell'accompagnamento, incrocia i dati e impagina strofe e ritornelli.
+
+Mentre ascolti, il testo scorre sincronizzato e gli accordi compaiono sopra le parole con i **diagrammi per chitarra o pianoforte**. Puoi:
+
+- fare clic su una parola per ripartire da lì o saltare al ritornello;
+- cambiare tonalità spostando tutti gli accordi insieme;
+- passare dalla notazione italiana (`Do Re Mi`) a quella inglese (`C D E`);
+- correggere il testo a mano;
+- esportare il brano in **PDF**, **Markdown** o **ChordPro**, oppure l’intera scaletta in **PDF**.
 
 ![Canzoniere di Borgo della Musica con la parola cantata evidenziata, gli accordi e il diagramma per chitarra](assets/screenshot-fase2.png)
 
-Se la tonalità è scomoda per chi canta, sposta tutti gli accordi insieme. Puoi passare da Do Re Mi a C D E, correggere il testo e stampare in PDF un brano o l’intera scaletta.
-
 ![Durante l’ascolto cambiano la notazione degli accordi e la tonalità del canzoniere](assets/demo-fase2.gif)
 
-### 3. Spartiti & Tab
+### 4. Spartiti & Tab
 
-**Basso in Beta** · **Batteria e Chitarra in arrivo**
+**Basso in Beta** · *Batteria e Chitarra in arrivo*
 
-Carica il brano intero o una traccia di basso isolata. Sul pentagramma leggi le note e il ritmo. Nella tablatura subito sotto trovi la corda e il tasto da suonare.
+Parti da una **traccia di basso già isolata** (senza effetti) oppure da un **brano intero**: nel secondo caso GhePensAI rimuove da solo gli altri strumenti e gli effetti.
+
+Un algoritmo riconosce le singole note suonate e le allinea al tempo del brano. Sul **pentagramma** leggi note e ritmo; nella **tablatura** subito sotto vedi corda e tasto da suonare. Puoi:
+
+- fare clic su una nota per riascoltare quel passaggio, rallentare la riproduzione e ripetere una sezione con **Loop A–B**;
+- adattare la tablatura all'accordatura **Standard**, **Drop D** o **Mi♭**;
+- esportare in **TAB testuale**, **MIDI**, **MusicXML** o **Guitar Pro 5.1 (`.gp5`)**.
+
+#### Da uno spartito alla TAB
+
+In **Spartiti & Tab → Spartito → TAB**, accanto a **Dal Mixer**, scegli un MusicXML, MXL, PDF o una foto JPG/PNG (massimo 32 MB, fino a 20 pagine per PDF). Serve una linea monofonica con metro costante in 2/4, 3/4 o 4/4.
+
+1. Premi **Leggi spartito** e scegli la parte se ce ne sono più di una. Controlla BPM, accordatura e ottava. Per PDF e foto l'app propone il suono un'ottava sotto lo scritto.
+2. Confronta le battute con l'originale, soprattutto diesis, bemolli e pause. Puoi inserire o eliminare note e correggere altezza, durata e legature. **Lega alla precedente** unisce due note consecutive della stessa altezza anche a cavallo di battuta. Fai clic sull'avviso per raggiungere la prima battuta da correggere.
+3. Conferma il confronto e premi **Crea e salva TAB**. L'app salva la parte selezionata e genera un ascolto sintetico. Le bozze e la cronologia delle ultime 100 modifiche per parte restano disponibili solo durante la revisione.
+
+La lettura ottica standard avviene sul PC con [Audiveris](https://github.com/Audiveris/audiveris/releases) e può perdere anche intere battute. Su Linux x86_64 con `dpkg-deb`, se manca, GhePensAI scarica Audiveris 5.11.0 al primo utilizzo. Sugli altri sistemi installalo prima e, se necessario, imposta `GHEPENSAI_AUDIVERIS` sul percorso dell'eseguibile prima di avviare l'app. MusicXML e MXL si aprono direttamente.
+
+Per una linea di basso manoscritta in chiave di Fa, seleziona il metro e premi **Leggi manoscritto**. Il lettore sperimentale lavora senza scaricare modelli e si attiva anche se la lettura standard fallisce. Presuppone un rigo senza armatura e propone 100 BPM indicativi. Verifica le note acute, le durate e le legature. Le ripetizioni di sezione non vengono espanse.
+
+Puoi anche scegliere **Trascrivi a mano**. Inserisci le note nella prima battuta accanto all’anteprima. **Duplica battuta** aggiunge in coda una copia della battuta selezionata. Controlla BPM, ripetizioni e alterazioni prima di salvare.
+
+#### Correggere uno spartito salvato
+
+Aprilo dalla libreria e premi **Correggi spartito**. Puoi cambiare note, pause, durate e legature. Nelle TAB senza griglia puoi modificare altezza, inizio e fine di ciascuna nota in secondi. **Salva copia corretta** conserva l’originale e crea una nuova voce in libreria con MIDI e TAB aggiornati.
+
+Per gli spartiti importati viene rigenerato l’ascolto sintetico. Per le trascrizioni da audio resta la registrazione originale. Se modifichi solo le altezze il MIDI mantiene gli attacchi e le durate rilevati. Se modifichi il ritmo dello spartito, il MIDI segue la griglia delle battute.
 
 ![Spartito di basso di Borgo della Musica con pentagramma e tablatura a quattro corde](assets/screenshot-fase3.png)
-
-Fai clic su una nota per riascoltare il passaggio, avanza di una battuta o cambia accordatura. La tablatura si adatta a Standard, Drop D e Mi♭. Puoi rallentare la riproduzione per controllare i passaggi più veloci.
 
 ![Selezione di una nota sulla tablatura, passaggio a Drop D e navigazione fra battute](assets/demo-fase3.gif)
 
 <!-- MP4 H.264 muti <10MB pronti in assets/demo-fase2.mp4 e assets/demo-fase3.mp4: trascinali nell'editor web di README.md su GitHub per sostituire le GIF con il player video nativo espandibile -->
 
-> Le demo mostrano trascrizioni automatiche di *Borgo della Musica*. Prima di stampare, riascolta i passaggi in cui più strumenti si sovrappongono e verifica parole, accordi e note.
+> **Nota sulle demo:** gli esempi mostrano trascrizioni automatiche di *Borgo della Musica*. Prima di stampare o salvare la versione definitiva, conviene riascoltare i punti in cui più strumenti si sovrappongono e controllare parole, accordi e note.
 
-## Requisiti di sistema
+---
 
-Scegli **PORTABLE** se lavori senza scheda video dedicata. Con una GPU compatibile, **STUDIO** usa modelli di separazione più impegnativi.
+## Come funziona tutto GhePensAI
+
+Invece di fare tutto con una sola "scatola nera", GhePensAI divide il lavoro in una **catena di passaggi specializzati**: ogni modello o algoritmo fa bene un solo compito e passa il risultato pulito al passaggio successivo.
+
+```mermaid
+flowchart TD
+    A["File audio (brano intero o prova)"] --> B["1. Separazione degli strumenti"]
+    B --> C["6 tracce separate\n(voce, basso, batteria, chitarra, tastiere, altri)"]
+    B --> D["2 tracce pulite\n(voce + accompagnamento)"]
+
+    C --> M["Sala Prove Mini-Mixer\n(volumi, pulizia rumore, De-Reverb)\n→ WAV / Minus-One / ZIP"]
+    C --> P["pYIN su traccia di basso\n(rileva le note)"]
+
+    D --> W["Whisper / Qwen3-ASR\n(trascrive il testo con i tempi)"]
+    D --> BT["Beat This!\n(trova il battito e le battute)"]
+    D --> BTC["Neural BTC\n(riconosce gli accordi)"]
+
+    BT --> BTC
+    BT --> P
+    W --> CZ["Canzoniere AI\n(incrocia testo, ritmo e accordi)\n→ PDF / Markdown / ChordPro"]
+    BTC --> CZ
+    P --> SP["Spartiti & Tab\n(pentagramma e tablatura)\n→ TAB / MIDI / MusicXML / .gp5"]
+```
+
+In pratica, ecco cosa succede sotto il cofano:
+
+1. **Si pulisce il suono.** Un brano completo è troppo "affollato" per trascrivere bene parole, accordi o note. Per questo GhePensAI prima separa gli strumenti: ottiene **6 tracce** per il Mixer e il basso, oppure **2 tracce** (voce e base strumentale) per il Canzoniere.
+2. **Si ascolta ogni elemento da solo.**
+   - La **voce isolata** va a un modello che riconosce il cantato e annota quando inizia e finisce ogni parola.
+   - L'**accompagnamento** va a due reti neurali: una trova il tempo (*Beat This!*) e l'altra riconosce gli accordi (*Neural BTC*) appoggiandoli alla griglia del ritmo.
+   - Il **basso isolato** (prima degli effetti) viene analizzato da un algoritmo matematico (*pYIN*) che misura l'altezza esatta di ogni nota.
+3. **Si rimette tutto insieme.** Il programma combina i risultati per creare schermate interattive pronte da ascoltare, modificare ed esportare.
+4. **Si adatta al tuo computer.** All'avvio GhePensAI controlla quanta potenza hai (`hardware.py`) e sceglie da solo il profilo migliore tra **STUDIO** e **PORTABLE**, così funziona sia con una buona scheda video sia su un PC normale.
+
+---
+
+## I modelli AI e gli algoritmi: cosa fanno
+
+Ogni fase di GhePensAI ha un profilo **STUDIO** (più preciso, pensato per chi ha una scheda video dedicata o un Mac Apple Silicon) e un profilo **PORTABLE** (più leggero, pensato per funzionare anche solo con il processore).
+
+### Separazione degli strumenti (Mixer e Spartiti)
+
+| Modello | Profilo | Cosa fa in parole semplici |
+| --- | --- | --- |
+| **BS-RoFormer SW** | `STUDIO` | È il modello principale ad alta precisione usato per dividere la registrazione nelle **6 tracce** del Mixer e per isolare il basso prima di trascriverne lo spartito. |
+| **HTDemucs 6s** | `PORTABLE` | È l'alternativa più leggera per dividere il brano in **6 tracce** quando non c'è una scheda video potente a disposizione. |
+| **Mel-Band RoFormer De-Reverb** | `STUDIO` *(opzionale)* | Riduce il riverbero della stanza sulle tracce del Mixer. Utile soprattutto per le registrazioni dal vivo o in sala prove. |
+
+### Separazione voce / accompagnamento (Canzoniere)
+
+| Modello | Profilo | Cosa fa in parole semplici |
+| --- | --- | --- |
+| **Mel-Band RoFormer** | `STUDIO` | Modello specializzato nel separare in modo molto pulito la **voce** dall'**accompagnamento musicale** per preparare i dati del Canzoniere. |
+| **Kim_Vocal_2.onnx** | `PORTABLE` | Modello leggero in formato ONNX usato senza scheda video dedicata per estrarre la voce e l'accompagnamento destinati al Canzoniere. |
+
+### Trascrizione del testo cantato
+
+| Modello | Scelta | Cosa fa in parole semplici |
+| --- | --- | --- |
+| **Whisper large-v3-turbo** | Predefinito | Riconosce le parole cantate sulla traccia vocale e registra **quando inizia e finisce** ogni parola. Usa accelerazione GPU su **NVIDIA (CUDA)**, **AMD (ROCm)** e **Apple Silicon (MLX)** quando disponibile, altrimenti gira sulla **CPU**. |
+| **Qwen3-ASR** | Opzionale | Motore alternativo multilingua per la trascrizione del cantato (`1.7B` in STUDIO, `0.6B` in PORTABLE). Può sfruttare schede video **AMD (ROCm)**, **NVIDIA (CUDA)** o chip **Apple (MPS)**. Con il modulo opzionale **Qwen3-ForcedAligner 0.6B** affina ulteriormente il momento esatto di ogni parola. |
+
+> Per attivare Qwen3-ASR apri **Impostazioni → Impostazioni avanzate → Trascrizione**. Disattivando l'opzione torni a Whisper. I dettagli sull'accelerazione GPU di Whisper sono in [docs/whisper-gpu.md](docs/whisper-gpu.md).
+
+### Ritmo e accordi
+
+| Modello | Profilo | Cosa fa in parole semplici |
+| --- | --- | --- |
+| **Beat This!** | `STUDIO` e `PORTABLE` | Rete neurale che ascolta il brano e individua le **pulsazioni (il battito)** e l'**inizio di ogni battuta musicale**. Funziona su ROCm, CUDA o MPS (oppure CPU). |
+| **Neural BTC** *(BTC)* | `STUDIO` e `PORTABLE` | Rete neurale (Transformer a 170 accordi) che analizza l'accompagnamento strumentale per riconoscere gli **accordi** (es. *Do*, *Sol*, *La minore*) e li allinea alla griglia ritmica trovata da Beat This!. |
+
+### Trascrizione del basso
+
+| Strumento | Tipo | Cosa fa in parole semplici |
+| --- | --- | --- |
+| **pYIN** | Algoritmo DSP | **Non è una rete neurale pesante**, ma un algoritmo matematico di elaborazione del segnale che gira direttamente sul **processore (CPU)** per rilevare l'altezza esatta delle note nella traccia di basso isolata. |
+| **librosa** | Libreria di supporto | Se Beat This! viene disattivato o non riesce a costruire una griglia ritmica affidabile per il basso, GhePensAI usa librosa come **riserva** per ricavare il tempo. |
+
+---
+
+## Quale profilo scegliere e requisiti di sistema
+
+Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **STUDIO** se trova una GPU AMD ROCm o NVIDIA CUDA con almeno **7,5 GB di VRAM** oppure un Mac **Apple Silicon (MPS)**. Altrimenti usa **PORTABLE**. Puoi cambiare profilo anche manualmente nelle impostazioni oppure con la variabile d'ambiente `GHEPENSAI_TIER=studio` / `GHEPENSAI_TIER=portable`.
 
 | | 🟢 Minimi — Modalità PORTABLE | 🟡 Consigliati — Modalità STUDIO |
 | --- | --- | --- |
@@ -62,7 +214,7 @@ Scegli **PORTABLE** se lavori senza scheda video dedicata. Con una GPU compatibi
 | Alternativa Intel (indicativa) | [Core i5-12400](https://www.intel.com/content/www/us/en/products/sku/134586/intel-core-i512400-processor-18m-cache-up-to-4-40-ghz/specifications.html) | [Core i5-13400](https://www.intel.com/content/www/us/en/products/sku/230495/intel-core-i513400-processor-20m-cache-up-to-4-60-ghz/specifications.html) |
 | RAM di sistema | 16 GB | 32 GB |
 | Scheda video | Nessuna GPU dedicata richiesta | AMD Radeon RX 7800 XT |
-| Alternativa NVIDIA (indicativa) | Facoltativa, ad esempio [GeForce RTX 3050](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/) da 6 GB | [GeForce RTX 4060 Ti](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-4060ti/) da 8 o 16 GB con CUDA |
+| Alternativa NVIDIA (indicativa) | Facoltativa, es. [GeForce RTX 3050](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/) da 6 GB | [GeForce RTX 4060 Ti](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-4060ti/) da 8 o 16 GB con CUDA |
 | [Apple Silicon](https://support.apple.com/en-us/111837) (indicativo) | M2, GPU integrata, 16 GB di memoria unificata | M2 Pro, GPU integrata con MPS, 32 GB di memoria unificata |
 | Memoria video dedicata (AMD/NVIDIA) | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
 | Spazio su SSD per i modelli principali | 1,85 GB | 3,43 GB |
@@ -71,102 +223,104 @@ Scegli **PORTABLE** se lavori senza scheda video dedicata. Con una GPU compatibi
 | Basso da brano intero | Circa 3 min 42 s | Circa 1 min 20 s |
 | **Tempo complessivo** | **10–11 min** | **4–5 min** |
 
-> Le alternative Intel, NVIDIA e Apple sono esempi non testati. I tempi della tabella si riferiscono alla configurazione AMD. Su Apple Silicon CPU e GPU condividono la memoria. Con MPS disponibile, Auto seleziona STUDIO anche su M2. Puoi scegliere PORTABLE nelle impostazioni per ridurre il consumo di memoria.
+> Le alternative Intel, NVIDIA e Apple sono esempi non testati. I tempi si riferiscono a una prova su Linux con configurazione AMD sul brano *Borgo della Musica* (5 min 47 s), con modelli già scaricati.
 >
-> **Prova su *Borgo della Musica* (5 min 47 s).** I tempi complessivi includono due separazioni a 6 tracce indipendenti (Mixer e Basso da brano intero).
+> **Riutilizzando la traccia di basso già creata dal Mixer**, i tempi scendono: Mixer + Canzoniere richiedono circa **3 min 30 s in STUDIO** e **6 min 45 s in PORTABLE**; aggiungendo anche lo spartito del basso si arriva a circa **3 min 45 s** (STUDIO) e **8 min 15 s** (PORTABLE).
 >
-> **Riutilizzando la traccia di basso dal Mixer**, Mixer e Canzoniere insieme richiedono circa **3 min 30 s in STUDIO** e **6 min 45 s in PORTABLE**. Per ottenere anche lo spartito, la stima sale rispettivamente a **3 min 45 s** e **8 min 15 s**. Abbiamo sommato ai tempi dei primi due passi una prova separata di trascrizione sulla stessa traccia di basso salvata dal Mixer STUDIO (16 s su GPU e CPU, 92 s su sola CPU).
->
-> I test PORTABLE sono stati eseguiti su CPU con 32 GB di RAM fisica, anche limitando il processo a 16 GiB senza swap. In STUDIO abbiamo usato una RX 7800 XT da 16 GB e ripetuto la prova limitando al 50% la memoria video gestita da PyTorch. Gli 8 GB sono quindi una simulazione sulla stessa scheda. Le configurazioni sono riferimenti pratici. Il processore minimo necessario resta da determinare.
->
-> I tempi si riferiscono a Linux con modelli già scaricati. Su Windows e macOS le prestazioni possono variare. Oltre ai modelli, prevedi spazio per l’installazione, le tracce separate e i progetti salvati.
+> Su Apple Silicon CPU e GPU condividono la memoria: Auto seleziona STUDIO se MPS è disponibile, ma puoi passare a PORTABLE nelle impostazioni se vuoi consumare meno memoria. Oltre ai modelli, prevedi spazio su disco per l'installazione, le tracce audio separate e i progetti salvati.
 
-## Avvio rapido
+---
 
-Servono Git, **Python 3.10 o successivo** e **FFmpeg** disponibile nel `PATH`. L’interfaccia è già compilata. Node.js serve solo per lo sviluppo del frontend.
+## Come installarlo e avviarlo
+
+Servono **Git**, **Python 3.10 o successivo** e **FFmpeg** disponibile nel `PATH`. L'interfaccia grafica è già pronta: non devi installare Node.js a meno che tu non voglia modificare il frontend.
+
+### Installazione leggera
+
+Per una nuova installazione, scarica solo [SCARICA.py](SCARICA.py) e avvialo da una cartella in cui puoi scrivere. Lo script crea una nuova cartella `GhePensAI` senza sovrascrivere quelle esistenti. Se hai già Studio, usa l’aggiornamento integrato.
+
+| Sistema | Download iniziale | Installazione nella cartella GhePensAI | Avvio |
+| --- | --- | --- | --- |
+| Zorin e Linux x86-64 | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
+| Windows x64 | `py -3.12 SCARICA.py` | `INSTALLA.bat` | `AVVIA.bat` |
+| macOS | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
+
+Lo script usa Git con download parziale. Include il programma, l’interfaccia compilata, le licenze e i launcher del proprio sistema. Esclude video dimostrativi, test, sorgenti del frontend, cronologia precedente e moduli specifici delle altre piattaforme. Il server Git deve supportare il filtro dei file. Il clone completo resta disponibile per chi sviluppa.
+
+Su Linux e macOS lo script di installazione cerca Python 3.10–3.13 con venv. Su Linux e Windows puoi vedere il piano senza installare nulla con `./INSTALLA.sh --diagnosi` o `INSTALLA.bat --diagnosi`. Con `--cpu` eviti i tentativi GPU. Se una GPU fallisce la verifica, il setup automatico può scaricare un altro backend. Su macOS pip usa le librerie native e include MLX solo su Apple Silicon. I pesi dei modelli si scaricano in base alle funzioni usate.
+
+### Installazione manuale e sviluppo
 
 **1. Scarica il progetto.**
 
 ```bash
-git clone https://github.com/DDR-web/GhePensAI.git
+git clone --depth 1 --single-branch https://github.com/DDR-web/GhePensAI.git
 cd GhePensAI
 ```
 
-**2. Crea e attiva l’ambiente virtuale** dalla radice del progetto.
+**2. Crea e attiva l'ambiente virtuale** dalla cartella principale del progetto.
 
-Linux e macOS
+Linux e macOS:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Windows PowerShell
+Windows PowerShell:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-**3. Installa e avvia Studio.** Nell’ambiente attivo installa prima `torch` e `torchaudio` in versioni compatibili con il tuo sistema seguendo il [selettore PyTorch](https://pytorch.org/get-started/locally/). Puoi usare anche la CPU.
+**3. Installa PyTorch e avvia GhePensAI Studio.** Installa prima `torch` e `torchaudio` compatibili con il tuo computer seguendo il [selettore ufficiale PyTorch](https://pytorch.org/get-started/locally/) (puoi scegliere anche la versione solo CPU).
 
 ```bash
 python -m pip install -e .
 ghepensai studio
 ```
 
-Studio si apre nel browser, normalmente su [127.0.0.1:8420](http://127.0.0.1:8420). Per gli avvii successivi puoi usare [`./run_studio.sh`](run_studio.sh) su Linux e macOS oppure [`.\run_studio.ps1`](run_studio.ps1) su Windows. Entrambi usano la `.venv` del progetto.
+Studio si apre nel browser, di norma su [127.0.0.1:8420](http://127.0.0.1:8420).
 
-Al primo utilizzo Studio scarica i modelli necessari. Per lavorare senza rete, preparali prima dal pannello **Modelli AI** e verifica la configurazione con `ghepensai check`.
+Per gli avvii successivi puoi usare:
+- [`./run_studio.sh`](run_studio.sh) su Linux e macOS
+- [`.\run_studio.ps1`](run_studio.ps1) su Windows
 
-## Parte 2 — Approfondimento tecnico
-
-| Modulo | Stato in `v0.6.6-beta` | Esportazioni |
-| --- | --- | --- |
-| Sala Prove Mini-Mixer | Beta, separazione in sei tracce | Mix, Minus-One, tracce singole e ZIP |
-| Canzoniere AI | Beta, testo e accordi sincronizzati | PDF, scaletta PDF, Markdown, ChordPro |
-| Spartiti & Tab | Beta, basso monofonico a quattro corde | TAB testuale, MIDI, MusicXML, Guitar Pro 5.1 (`.gp5`) |
-
-### Profili e accelerazione
-
-La scelta automatica è definita in [hardware.py](ghepensai/hardware.py). Il profilo determina i modelli di separazione. Ogni fase seleziona il dispositivo di calcolo compatibile.
-
-| Profilo | Scelta automatica | Mixer e spartiti | Canzoniere |
-| --- | --- | --- | --- |
-| `STUDIO` | ROCm o CUDA con almeno 7,5 GB di VRAM, oppure Apple Silicon con MPS | BS-RoFormer SW | Mel-Band RoFormer |
-| `PORTABLE` | CPU, DirectML, ROCm o CUDA sotto la soglia | HTDemucs 6s | Kim_Vocal_2.onnx |
-
-Puoi scegliere il profilo nell’interfaccia o impostare `GHEPENSAI_TIER=studio` oppure `GHEPENSAI_TIER=portable`. Su MPS la scelta automatica di STUDIO prescinde dalla soglia di VRAM.
-
-### 1. Separazione e mix
-
-Il separatore sfrutta la GPU quando il modello e il dispositivo lo consentono. Pedalboard applica gli effetti su CPU. Il De-Reverb è facoltativo. Il master punta a −14 LUFS con un tetto di −0,5 dBFS sui campioni. La protezione dei picchi può limitare il volume raggiungibile.
-
-Per conservare i WAV originali del separatore, seleziona **Stem singoli e ZIP senza effetti**. L’opzione esclude anche il De-Reverb da queste esportazioni.
-
-### 2. Testo, accordi e struttura
-
-Studio separa voce e accompagnamento. Beat This! rileva pulsazioni e inizi di battuta, Neural BTC stima gli accordi e li allinea al ritmo. Il Canzoniere combina i tempi del cantato con gli accordi e organizza le sezioni del brano.
-
-Whisper large-v3-turbo è il motore predefinito. Usa CUDA quando CTranslate2 e le librerie necessarie sono disponibili, altrimenti la CPU. Qwen3-ASR è opzionale. Qwen3-ASR e Beat This! possono usare ROCm, CUDA o MPS. BTC usa ROCm o CUDA, altrimenti la CPU.
-
-### 3. Trascrizione del basso
-
-Il motore analizza la traccia prima degli effetti con pYIN ed elaborazione del segnale su CPU. Per il ritmo usa il mix quando disponibile. Se Beat This! è disattivato o la griglia risulta inutilizzabile, riprova con librosa.
-
-Il MIDI conserva i tempi eseguiti. Per pentagramma, MusicXML e GP5 le note vengono quantizzate in 3/4 o 4/4, con 12 unità per quarto. Senza una griglia affidabile resta disponibile la TAB sequenziale.
-
-Per analizzare da terminale **una traccia di basso già isolata** e salvare note e MIDI, esegui nell’ambiente attivo:
+Al primo utilizzo GhePensAI scarica automaticamente i modelli che gli servono. Se vuoi lavorare **senza connessione internet**, scaricali prima dal pannello **Modelli AI** nell'app e controlla che sia tutto pronto con:
 
 ```bash
-python -m ghepensai.notation bass.wav --midi bass.mid > bass.json
+ghepensai check
 ```
 
-La [guida ai benchmark del basso](docs/amt-basso-0.6.4.md) descrive anche i confronti opzionali con CREPE e Basic Pitch. Le [prove di precisione](docs/precisione-fasi-2-3.md) documentano allineamento, riattacchi e pause.
+---
 
-### Performance reali
+## Approfondimento tecnico
 
-Misure già raccolte su AMD Radeon RX 7800 XT (16 GB di VRAM, ROCm) e Ryzen 5 7600, profilo `STUDIO` con `overlap=4`. Il fattore RTF è il rapporto tra tempo di elaborazione e durata del brano.
+### Riepilogo moduli ed esportazioni (`v0.8.0-beta`)
+
+| Modulo | Stato | Esportazioni |
+| --- | --- | --- |
+| Taglia & Monta | Beta, montaggio locale | Brano, selezione o ZIP in WAV, FLAC o MP3 |
+| Sala Prove Mini-Mixer | Beta, separazione in 6 tracce | Mix, Minus-One, tracce singole e ZIP in WAV, FLAC o MP3 |
+| Canzoniere AI | Beta, testo e accordi sincronizzati | PDF, scaletta PDF, Markdown, ChordPro |
+| Spartiti & Tab | Beta, basso monofonico a 4 corde | TAB testuale, MIDI, MusicXML, Guitar Pro 5.1 (`.gp5`) |
+
+### Dettagli utili per chi vuole spingersi oltre
+
+- **Effetti e master nel Mixer:** `pedalboard` applica gli effetti su CPU. Il De-Reverb è facoltativo. Il volume master punta a −14 LUFS con un tetto di −0,5 dBFS sui campioni. Per esportare i WAV grezzi appena usciti dal separatore, spunta **Tracce originali senza effetti**.
+- **Quantizzazione del basso:** il file MIDI conserva i tempi esatti suonati. Per pentagramma, MusicXML e `.gp5` le note vengono quantizzate in `3/4` o `4/4` (12 unità per quarto). Se la griglia ritmica non è abbastanza affidabile resta disponibile la TAB sequenziale.
+- **Analisi del basso da terminale:** su una traccia di basso già isolata puoi lanciare:
+
+  ```bash
+  python -m ghepensai.notation bass.wav --midi bass.mid > bass.json
+  ```
+
+- **Benchmark e misure:** consulta [docs/amt-basso-0.6.4.md](docs/amt-basso-0.6.4.md) (confronti opzionali con CREPE e Basic Pitch), [docs/precisione-fasi-2-3.md](docs/precisione-fasi-2-3.md) (allineamento, riattacchi e pause) e [docs/whisper-gpu.md](docs/whisper-gpu.md) (Whisper su ROCm e Apple Silicon).
+
+### Performance reali misurate
+
+Misure su AMD Radeon RX 7800 XT (16 GB VRAM, ROCm) e Ryzen 5 7600, profilo `STUDIO` con `overlap=4`. L'RTF indica il rapporto tra tempo di elaborazione e durata del brano (più è basso, più è veloce):
 
 | Registrazione | Durata | Elaborazione | RTF |
 | --- | ---: | ---: | ---: |
@@ -174,34 +328,38 @@ Misure già raccolte su AMD Radeon RX 7800 XT (16 GB di VRAM, ROCm) e Ryzen 5 76
 | Brano in studio, FLAC | ~5:30 | ~121 s | 0,37× |
 | Sala prove dal vivo | ~5:00 | ~150 s | 0,50× |
 
-### Architettura
+### Architettura del progetto
 
 ```text
 GhePensAI/
-├── assets/                 Logo e demo
-├── docs/                   Guide, misure e annotazioni
+├── assets/                 Logo, screenshot e demo
+├── docs/                   Guide, misure e note tecniche
 ├── frontend/
-│   ├── src/                React 19, TypeScript e Tailwind CSS
-│   └── dist/               Interfaccia precompilata
+│   ├── src/                Interfaccia web (React 19, TypeScript, Tailwind CSS)
+│   └── dist/               Interfaccia già compilata
 ├── ghepensai/
-│   ├── aggregator/         Allineamento, struttura e canzonieri
-│   ├── chord_detector/     Accordi, tempo e pulsazioni
-│   ├── mixer/              Effetti e master
+│   ├── aggregator/         Allineamento testo/accordi, struttura e canzonieri
+│   ├── chord_detector/     Riconoscimento accordi, tempo e pulsazioni
+│   ├── mixer/              Effetti audio e master
 │   ├── notation/           Basso, ritmo, TAB ed esportatori
 │   ├── separator/          Lettura audio e separazione delle tracce
-│   ├── server/             FastAPI, progetti e coda di lavoro
+│   ├── server/             Backend FastAPI, progetti e coda di lavoro
 │   ├── transcriber/        Trascrizione del cantato
-│   ├── hardware.py         Profili e dispositivi
+│   ├── hardware.py         Scelta automatica di profilo e dispositivo
 │   └── cli.py              Comandi da terminale
-├── tests/                  Suite pytest
+├── tests/                  Test automatici (pytest)
 ├── pyproject.toml          Dipendenze e configurazione
+├── SCARICA.py              Download per sistema operativo
+├── settings/               Preferenze locali, escluse da Git
+├── INSTALLA.sh / AVVIA.sh  Installazione e avvio rapido su Linux e macOS
+├── INSTALLA.bat / AVVIA.bat  Installazione e avvio rapido su Windows
 ├── run_studio.sh           Avvio Linux e macOS
-└── run_studio.ps1          Avvio Windows
+└── run_studio.ps1          Avvio Windows PowerShell
 ```
 
-I progetti locali risiedono in `cache/projects/`, gli spartiti in `cache/projects/_scores/`. Per lo sviluppo dell’interfaccia usa Node.js 20+ e, da `frontend/`, esegui `npm ci`, `npx tsc --noEmit` e `npm run build`.
+I progetti locali vengono salvati in `cache/projects/`, gli spartiti in `cache/projects/_scores/`. Per sviluppare il frontend servono Node.js 20+ e, da `frontend/`, i comandi `npm ci`, `npx tsc --noEmit` e `npm run build`.
 
-**541 test pytest superati** nell’ambiente di sviluppo con gli extra di trascrizione disponibili. Altri dettagli nella [documentazione](docs/).
+---
 
 ## Licenza
 
@@ -209,6 +367,6 @@ Copyright (c) 2026 GhePensAI Contributors
 
 GhePensAI è distribuito sotto **GNU AGPLv3 or later** (`AGPL-3.0-or-later`), la GNU Affero General Public License versione 3 o successiva. Le release precedenti alla conversione, fino a **`v0.6.6-beta` compresa**, restano distribuite sotto la licenza originaria **MIT**.
 
-Chi modifica il software e lo offre come servizio di rete o cloud deve offrire in modo ben visibile a tutti gli utenti che vi interagiscono da remoto la possibilità di scaricare gratuitamente il sorgente corrispondente alla versione modificata, come previsto dalla sezione 13 della [licenza integrale](LICENSE).
+Chi modifica il software e lo offre come servizio di rete o cloud deve rendere disponibile gratuitamente a tutti gli utenti che vi interagiscono da remoto il sorgente corrispondente alla versione modificata, come previsto dalla sezione 13 della [licenza integrale](LICENSE).
 
 Le dipendenze conservano le proprie licenze. Gli [avvisi di terze parti](THIRD_PARTY_NOTICES.md) includono PyGuitarPro 0.11 (LGPL-3.0-only), spotify/pedalboard (GPLv3) e PyMuPDF (AGPLv3 o licenza commerciale Artifex).

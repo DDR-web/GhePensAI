@@ -63,6 +63,8 @@ from ghepensai.model_manager import ModelManager
 from ghepensai.models import MixerState, SongProject
 from ghepensai.server.jobs import PipelineJobManager
 from ghepensai.server.scores import register_scores
+from ghepensai.server.preferences import register_preferences
+from ghepensai.server.montage import register_montage
 from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
@@ -107,6 +109,7 @@ class MixerDereverbRequest(BaseModel):
 class MixerExportRequest(BaseModel):
     mode: Literal["mix", "minus_one", "stems_zip", "single_stem"] = "mix"
     audio_format: str = "mp3"  # "wav" | "mp3" | "flac"
+    bitrate: Literal[128, 192, 256, 320] = 320
     exclude_stem: Optional[str] = None
     target_stem: Optional[str] = None
     apply_dsp: bool = True
@@ -359,7 +362,10 @@ def create_app(
         redoc_url=None,
     )
 
+    settings_root = config.PROJECT_ROOT if _store.projects_dir == config.PROJECTS_DIR else _store.projects_dir
+    register_preferences(app, settings_root / "settings" / "preferences.json")
     register_scores(app, _job_manager)
+    register_montage(app, _job_manager, _store.projects_dir / "_edits")
 
     app.add_middleware(
         CORSMiddleware,
@@ -849,7 +855,7 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{safe_title}.pdf"'},
         )
 
-    # ── 7B. FASE 2 — Sala Prove Mini-Mixer (6-Stem + De-Reverb + Pedalboard) ─
+    # ── 7B. FASE 2 — Mixer (6-Stem + De-Reverb + Pedalboard) ─
 
     @app.get("/api/mixer/presets")
     def list_mixer_presets() -> dict:
@@ -901,10 +907,12 @@ def create_app(
         upload_dir.mkdir(parents=True, exist_ok=True)
         dest_path = upload_dir / filename
 
-        content = await file.read()
-        if not content:
+        with dest_path.open("wb") as stream:
+            while chunk := await file.read(1024 * 1024):
+                stream.write(chunk)
+        if not dest_path.stat().st_size:
+            dest_path.unlink()
             raise HTTPException(status_code=400, detail="File audio vuoto.")
-        dest_path.write_bytes(content)
 
         song_title = (title or "").strip() or Path(filename).stem.replace("_", " ").replace("-", " ").title()
         job_id = _job_manager.submit_mixer_separation(
@@ -1059,7 +1067,7 @@ def create_app(
         temp = tempfile.TemporaryDirectory(prefix="ghepensai_mix_export_")
         try:
             root = Path(temp.name)
-            common = dict(dereverbed_stems=sess.dereverbed_stems, audio_format=fmt,
+            common = dict(dereverbed_stems=sess.dereverbed_stems, audio_format=fmt, bitrate=req.bitrate,
                           sample_rate=sess.sample_rate)
             if req.mode == "stems_zip":
                 path = root / f"{safe_name}_stems.zip"

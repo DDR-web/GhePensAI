@@ -88,7 +88,7 @@ class ProjectStore:
 
 
 class MixerStore:
-    """Gestore su filesystem delle sessioni del Sala Prove Mini-Mixer (Fase 2)."""
+    """Gestore su filesystem delle sessioni del Mixer (Fase 2)."""
 
     def __init__(self, mixer_dir: Path = config.MIXER_DIR) -> None:
         self.mixer_dir = Path(mixer_dir)
