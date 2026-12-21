@@ -130,3 +130,15 @@ def test_wrong_card_rejected(monkeypatch):
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda i: [IGPU, RX][i].name)
     with pytest.raises(RuntimeError, match="logico 0"):
         setup.probe("rocm", RX.name)
+
+
+def test_select_best_cuda_device_prefers_dedicated_gpu(monkeypatch):
+    import torch
+
+    from ghepensai.hardware import _select_best_cuda_device
+
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(gpu, "inventory", lambda: [RX, IGPU])
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda i: [IGPU, RX][i].name)
+    assert _select_best_cuda_device() == 1

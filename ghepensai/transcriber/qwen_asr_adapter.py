@@ -421,7 +421,14 @@ class Qwen3ASRAdapter:
         if Path(repo_id).is_dir():
             return repo_id
         # Preferisci la copia acquisita dal gestore prima della cache HF globale.
-        from ghepensai.download_progress import QWEN_FILES, progress_sink, snapshot_download
+        from ghepensai.download_progress import (
+            QWEN_FILES,
+            ensure_hf_windows_symlink_safety,
+            progress_sink,
+            snapshot_download,
+        )
+
+        ensure_hf_windows_symlink_safety()
         from huggingface_hub.errors import LocalEntryNotFoundError
         for cache in (str(config.MODELS_DIR / "hf"), None):
             try:

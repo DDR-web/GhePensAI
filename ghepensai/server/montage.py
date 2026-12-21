@@ -21,6 +21,8 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from ghepensai.utils import ensure_ffmpeg_in_path
+
 RATE = 44100
 BLOCK = RATE * 4
 MAX_FRAMES = RATE * 4 * 3600
@@ -49,7 +51,7 @@ def check(stop):
 def ffmpeg(args, stop):
     try:
         with subprocess.Popen(
-            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", *args],
+            [ensure_ffmpeg_in_path() or "ffmpeg", "-nostdin", "-loglevel", "error", "-y", *args],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ) as process:

@@ -692,9 +692,9 @@ class WhisperTranscriber:
 
             return MetalWhisper(self.cfg.download_root)
         try:
-            from faster_whisper import WhisperModel  # type: ignore[import]
             import faster_whisper.audio as _fw_audio  # type: ignore[import]
             import faster_whisper.transcribe as _fw_transcribe  # type: ignore[import]
+            from faster_whisper import WhisperModel  # type: ignore[import]
 
             if not getattr(_fw_audio, "_ghepensai_patched", False):
                 _orig_decode = _fw_audio.decode_audio
@@ -727,7 +727,13 @@ class WhisperTranscriber:
         )
         t0 = time.perf_counter()
 
-        from ghepensai.download_progress import progress_sink, whisper_snapshot
+        from ghepensai.download_progress import (
+            ensure_hf_windows_symlink_safety,
+            progress_sink,
+            whisper_snapshot,
+        )
+
+        ensure_hf_windows_symlink_safety()
 
         model_source = self.cfg.model_size
         if progress_sink.get() is not None and not Path(model_source).is_dir():

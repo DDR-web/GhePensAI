@@ -30,6 +30,7 @@ from ghepensai.hardware import (
 )
 from ghepensai.models import SeparatedTracks
 from ghepensai.separator.audio_io import AudioInfo
+from ghepensai.utils import ensure_ffmpeg_in_path
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +198,7 @@ class SmartAudioSeparator:
         if resolved_tier == PerformanceTier.STUDIO:
             try:
                 from ghepensai.download_progress import separator_class
+                ensure_ffmpeg_in_path()
                 Separator = separator_class()
 
                 hw = HardwareBackendManager.detect_profile()
@@ -325,6 +327,7 @@ class SmartAudioSeparator:
         stem_dir: Path,
     ) -> tuple[Path, Path]:
         from ghepensai.download_progress import separator_class
+        ensure_ffmpeg_in_path()
         Separator = separator_class()
 
         stem_dir.mkdir(parents=True, exist_ok=True)
@@ -385,6 +388,7 @@ class SmartAudioSeparator:
         stem_dir: Path,
     ) -> None:
         from ghepensai.download_progress import separator_class
+        ensure_ffmpeg_in_path()
         Separator = separator_class()
 
         stem_dir.mkdir(parents=True, exist_ok=True)

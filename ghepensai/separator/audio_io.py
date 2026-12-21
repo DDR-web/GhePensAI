@@ -17,27 +17,25 @@ Design:
 from __future__ import annotations
 
 import logging
-import shutil
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-import warnings
 import numpy as np
 import soundfile as sf
+
+from ghepensai import config
+from ghepensai.utils import ensure_ffmpeg_in_path
 
 warnings.filterwarnings("ignore", message=".*Couldn't find ff.*", category=RuntimeWarning)
 
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
-try:
-    import imageio_ffmpeg
-    AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
-except Exception:
-    pass
-
-from ghepensai import config
+_resolved_ffmpeg = ensure_ffmpeg_in_path()
+if _resolved_ffmpeg:
+    AudioSegment.converter = _resolved_ffmpeg
 
 logger = logging.getLogger(__name__)
 
@@ -377,4 +375,4 @@ def check_ffmpeg() -> bool:
     Returns:
         True se FFmpeg è disponibile, False altrimenti.
     """
-    return shutil.which("ffmpeg") is not None
+    return ensure_ffmpeg_in_path() is not None

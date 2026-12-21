@@ -1,5 +1,9 @@
 """Progressione dei download avviati da un job web."""
 
+import os
+import shutil
+import sys
+import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -66,12 +70,26 @@ def separator_class():
         return Separator
 
     class ProgressSeparator(Separator):
-        def download_file_if_not_exists(self, url, output_path):
-            # audio-separator intercetta RuntimeError per provare il mirror successivo.
+        def download_file_if_not_exists(
+            self, url, output_path, verify_checksum: bool = False, **_kwargs
+        ):
+            # audio-separator >= 0.49 passa verify_checksum=True e intercetta RuntimeError per provare il mirror successivo.
+            target = Path(output_path)
             try:
-                download_file(url, Path(output_path))
-            except OSError as exc:
-                raise RuntimeError(f"Download di {Path(output_path).name} fallito: {exc}") from exc
+                if target.is_file():
+                    if (
+                        not verify_checksum
+                        or not hasattr(self, "verify_model_file_checksum")
+                        or self.verify_model_file_checksum(str(target))
+                    ):
+                        return
+                    target.unlink(missing_ok=True)
+                expected = None
+                if verify_checksum and hasattr(self, "get_model_checksums"):
+                    expected = self.get_model_checksums().get(target.name)
+                download_file(url, target, checksum=expected)
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(f"Download di {target.name} fallito: {exc}") from exc
 
     return ProgressSeparator
 
@@ -100,7 +118,62 @@ QWEN_FILES = (
 )
 
 
+_HF_SYMLINK_LOCK = threading.RLock()
+
+
+def ensure_hf_windows_symlink_safety() -> None:
+    """
+    Evita la race condition di huggingface_hub su Windows ([WinError 1314]):
+    in `are_symlinks_supported`, huggingface_hub scrive `True` in cache prima di
+    testare `os.symlink`, quindi i thread paralleli di `snapshot_download` possono
+    tentare di creare symlink senza privilegi e fallire con WinError 1314.
+    """
+    if sys.platform != "win32":
+        return
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    try:
+        import huggingface_hub.file_download as fd
+    except Exception:
+        return
+    with _HF_SYMLINK_LOCK:
+        if getattr(fd, "_ghepensai_symlink_patched", False):
+            return
+        if not hasattr(fd, "are_symlinks_supported") or not hasattr(fd, "_create_symlink"):
+            return
+        orig_are_supported = fd.are_symlinks_supported
+        orig_create_symlink = fd._create_symlink
+
+        def _thread_safe_are_symlinks_supported(cache_dir=None) -> bool:
+            with _HF_SYMLINK_LOCK:
+                return orig_are_supported(cache_dir)
+
+        def _safe_create_symlink(src: str, dst: str, new_blob: bool = False) -> None:
+            try:
+                return orig_create_symlink(src, dst, new_blob=new_blob)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                abs_src = os.path.abspath(os.path.expanduser(src))
+                abs_dst = os.path.abspath(os.path.expanduser(dst))
+                try:
+                    commonpath = os.path.commonpath([abs_src, abs_dst])
+                    key = str(Path(commonpath).expanduser().resolve())
+                    fd._are_symlinks_supported_in_dir[key] = False
+                except Exception:
+                    pass
+                if new_blob:
+                    copy_fn = getattr(fd, "_copy_no_matter_what", shutil.copy2)
+                    shutil.move(abs_src, abs_dst, copy_function=copy_fn)
+                else:
+                    shutil.copyfile(abs_src, abs_dst)
+
+        fd.are_symlinks_supported = _thread_safe_are_symlinks_supported
+        fd._create_symlink = _safe_create_symlink
+        fd._ghepensai_symlink_patched = True
+
+
 def snapshot_download(repo_id: str, **kwargs):
+    ensure_hf_windows_symlink_safety()
     from huggingface_hub import snapshot_download as download
 
     if progress_sink.get() is None or kwargs.get("local_files_only"):

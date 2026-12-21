@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghepensai"
-version = "0.8.0b0"
+version = "0.8.1b0"
 description = "GhePensAI Studio — Suite locale AI per canzonieri, stem mixing e trascrizioni musicali."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -52,6 +52,7 @@ dependencies = [
     # ── Local Studio Server (FastAPI) & HTTP ────────────────────────────────
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
+    "websockets>=12.0",
     "python-multipart>=0.0.9",
     "httpx>=0.25.0",
 

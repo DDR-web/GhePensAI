@@ -15,14 +15,17 @@ Espone l'API REST locale per:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import signal
+import sys
 import tempfile
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, Literal, Optional
 
@@ -40,8 +43,8 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.background import BackgroundTask
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from ghepensai import config
 from ghepensai.aggregator.aligner import AlignerConfig, ChordTextAligner, apply_chord_edit
@@ -62,9 +65,9 @@ from ghepensai.mixer.engine import (
 from ghepensai.model_manager import ModelManager
 from ghepensai.models import MixerState, SongProject
 from ghepensai.server.jobs import PipelineJobManager
-from ghepensai.server.scores import register_scores
-from ghepensai.server.preferences import register_preferences
 from ghepensai.server.montage import register_montage
+from ghepensai.server.preferences import register_preferences
+from ghepensai.server.scores import register_scores
 from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
@@ -355,7 +358,30 @@ def create_app(
         on_shutdown=on_shutdown,
     )
 
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if sys.platform == "win32":
+            loop = asyncio.get_running_loop()
+            prev_handler = loop.get_exception_handler()
+
+            def _win_loop_exception_handler(cur_loop, context):
+                exc = context.get("exception")
+                if isinstance(exc, ConnectionResetError) and getattr(exc, "winerror", None) == 10054:
+                    return
+                if prev_handler is not None:
+                    prev_handler(cur_loop, context)
+                else:
+                    cur_loop.default_exception_handler(context)
+
+            loop.set_exception_handler(_win_loop_exception_handler)
+        try:
+            yield
+        finally:
+            if sys.platform == "win32":
+                loop.set_exception_handler(prev_handler)
+
     app = FastAPI(
+        lifespan=_lifespan,
         title="GhePensAI Studio API",
         version=config.VERSION,
         docs_url="/api/docs",

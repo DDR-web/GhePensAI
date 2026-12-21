@@ -210,9 +210,11 @@ def install(plan):
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             print(f"Ripeto l'installazione in un nuovo ambiente ({exc}).")
     folder = Path(tempfile.mkdtemp(prefix=plan.tag + "-", dir=BASE))
-    pip = [folder / "bin/python", "-m", "pip", "install"]
+    pip = [folder / "bin/python", "-m", "pip", "install", "--progress-bar", "on"]
     try:
         subprocess.run([sys.executable, "-m", "venv", folder], check=True)
+        # Barra nativa anche durante Installing collected packages.
+        subprocess.run([*pip, "pip>=26.1"], check=True)
         print(f"Installazione PyTorch {plan.tag}. Il download può richiedere diversi GB.")
         subprocess.run(
             [*pip, "--index-url", f"https://download.pytorch.org/whl/{plan.tag}", *plan.packages()],

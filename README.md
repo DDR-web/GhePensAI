@@ -209,7 +209,7 @@ Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **S
 
 | | 🟢 Minimi — Modalità PORTABLE | 🟡 Consigliati — Modalità STUDIO |
 | --- | --- | --- |
-| Sistema operativo testato | Zorin OS 18.2, Linux a 64 bit | Zorin OS 18.2, Linux a 64 bit |
+| Sistema operativo testato | Zorin OS 18.2 x64 e Windows 11 x64 | Zorin OS 18.2 x64 e Windows 11 x64 |
 | Processore di riferimento | AMD Ryzen 5 7600, 6 core e 12 thread | AMD Ryzen 5 7600, 6 core e 12 thread |
 | Alternativa Intel (indicativa) | [Core i5-12400](https://www.intel.com/content/www/us/en/products/sku/134586/intel-core-i512400-processor-18m-cache-up-to-4-40-ghz/specifications.html) | [Core i5-13400](https://www.intel.com/content/www/us/en/products/sku/230495/intel-core-i513400-processor-20m-cache-up-to-4-60-ghz/specifications.html) |
 | RAM di sistema | 16 GB | 32 GB |
@@ -217,11 +217,17 @@ Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **S
 | Alternativa NVIDIA (indicativa) | Facoltativa, es. [GeForce RTX 3050](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/) da 6 GB | [GeForce RTX 4060 Ti](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-4060ti/) da 8 o 16 GB con CUDA |
 | [Apple Silicon](https://support.apple.com/en-us/111837) (indicativo) | M2, GPU integrata, 16 GB di memoria unificata | M2 Pro, GPU integrata con MPS, 32 GB di memoria unificata |
 | Memoria video dedicata (AMD/NVIDIA) | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
-| Spazio su SSD per i modelli principali | 1,85 GB | 3,43 GB |
+| Solo modelli principali con Whisper (circa) | 1,85 GB | 3,43 GB |
 | Sala Prove Mini-Mixer | Circa 2 min 45 s | Circa 1 min 12 s |
 | Canzoniere AI | Circa 4 min | Circa 2 min 17 s |
 | Basso da brano intero | Circa 3 min 42 s | Circa 1 min 20 s |
 | **Tempo complessivo** | **10–11 min** | **4–5 min** |
+
+**Spazio su disco.** Nelle prove con STUDIO su un portatile Zorin e su un desktop Windows, l’installazione con i modelli in uso occupava circa **10–15 GB**. Su Zorin con AMD ROCm 7.2 abbiamo misurato **17,55 GB** prima dei modelli, per un totale stimato di **circa 21 GB** con i modelli principali di STUDIO. Il solo download iniziale su ROCm era di 7,27 GB.
+
+L’ingombro dipende soprattutto dalle librerie della GPU e dai modelli scaricati. Se cambi profilo, le librerie già installate restano sul disco. Durante l’installazione prevedi spazio aggiuntivo per i file temporanei e la cache di pip. Anche i modelli opzionali, i progetti e le tracce separate occupano spazio extra.
+
+> **Qualità di PORTABLE.** Senza GPU dedicata puoi usare HTDemucs 6s e Kim_Vocal_2.onnx. Rispetto a BS-RoFormer SW e Mel-Band RoFormer di STUDIO, nelle tracce isolate restano più suoni degli altri strumenti. Questi rientri si sentono nelle basi Minus-One e possono ridurre la precisione di testo e accordi nel Canzoniere e soprattutto delle note di basso in Spartiti & Tab. Se la GPU ha memoria sufficiente, scegli **STUDIO**.
 
 > Le alternative Intel, NVIDIA e Apple sono esempi non testati. I tempi si riferiscono a una prova su Linux con configurazione AMD sul brano *Borgo della Musica* (5 min 47 s), con modelli già scaricati.
 >
@@ -233,17 +239,29 @@ Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **S
 
 ## Come installarlo e avviarlo
 
-Servono **Git**, **Python 3.10 o successivo** e **FFmpeg** disponibile nel `PATH`. L'interfaccia grafica è già pronta: non devi installare Node.js a meno che tu non voglia modificare il frontend.
+### Installazione guidata
 
-### Installazione leggera
+Usa i programmi **INSTALLA** e **AVVIA** anche se hai già scaricato il progetto con Git. Su Windows e Linux selezionano le librerie per la GPU e avviano l’ambiente verificato. L’interfaccia è inclusa. Serve Internet per installare il programma e scaricare i modelli.
 
-Per una nuova installazione, scarica solo [SCARICA.py](SCARICA.py) e avvialo da una cartella in cui puoi scrivere. Lo script crea una nuova cartella `GhePensAI` senza sovrascrivere quelle esistenti. Se hai già Studio, usa l’aggiornamento integrato.
+**1. Prepara il computer.** Aggiorna i driver della GPU, poi installa Git, Python e FFmpeg.
+
+- **Zorin / Ubuntu** — apri il Terminale ed esegui `sudo apt update && sudo apt install git python3 python3-venv python3-dev build-essential ffmpeg`. Se hai una GeForce, esegui `nvidia-smi`. Se non compare la scheda, seleziona il driver NVIDIA in **Driver aggiuntivi**, riavvia e riprova.
+- **Windows x64** — installa [Python 3.12 x64](https://www.python.org/downloads/windows/) includendo il launcher `py`. Nel Prompt dei comandi esegui `winget install --id Git.Git -e` e poi `winget install --id Gyan.FFmpeg -e`. Riapri il Prompt e verifica con `py -3.12 -V`, `git --version` e `ffmpeg -version`.
+- **macOS** — con [Homebrew](https://brew.sh/) esegui `brew install git python@3.12 ffmpeg`. Se `python3 --version` è fuori dall’intervallo 3.10–3.13, usa `python3.12` per scaricare il progetto.
+
+**2. Scarica e installa.** Per una nuova installazione, salva [SCARICA.py](https://raw.githubusercontent.com/DDR-web/GhePensAI/main/SCARICA.py) e apri il terminale nella cartella dove lo hai salvato. Esegui il comando di download, poi entra nella nuova cartella con `cd GhePensAI` prima di installare e avviare. Lo script crea una nuova cartella `GhePensAI` senza sovrascrivere quelle esistenti. Se hai già Studio, usa l’aggiornamento integrato.
 
 | Sistema | Download iniziale | Installazione nella cartella GhePensAI | Avvio |
 | --- | --- | --- | --- |
 | Zorin e Linux x86-64 | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
 | Windows x64 | `py -3.12 SCARICA.py` | `INSTALLA.bat` | `AVVIA.bat` |
 | macOS | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
+
+Su Windows puoi fare doppio clic sui file `.bat`. In PowerShell usa `.\INSTALLA.bat` e `.\AVVIA.bat`. Se su Linux o macOS manca il permesso di esecuzione, usa `bash INSTALLA.sh` e `bash AVVIA.sh`.
+
+**3. Aspetta la conferma di installazione.** Dopo `Installing collected packages`, pip mostra nel terminale una barra con il numero di pacchetti e il nome di quello corrente quando ne installa più di uno. Un singolo pacchetto come PyTorch può richiedere diversi minuti. Attendi la verifica finale prima di avviare.
+
+**4. Controlla la GPU.** Avvia con **AVVIA** e lascia aperto il terminale. Se il browser non si apre visita [Studio](http://127.0.0.1:8420). Controlla la scheda e il profilo nel terminale. Con una GeForce da meno di 7,5 GiB puoi vedere **CUDA** e **PORTABLE** insieme. La GPU è attiva. Se invece vedi solo **CPU** con una GPU dedicata, verifica i driver e ripeti **INSTALLA** dopo la diagnosi indicata sotto.
 
 Lo script usa Git con download parziale. Include il programma, l’interfaccia compilata, le licenze e i launcher del proprio sistema. Esclude video dimostrativi, test, sorgenti del frontend, cronologia precedente e moduli specifici delle altre piattaforme. Il server Git deve supportare il filtro dei file. Il clone completo resta disponibile per chi sviluppa.
 
@@ -260,6 +278,8 @@ cd GhePensAI
 
 **2. Crea e attiva l'ambiente virtuale** dalla cartella principale del progetto.
 
+> Su **Windows**, anche dopo un clone, usa `INSTALLA.bat` e poi `AVVIA.bat` per configurare AMD ROCm, NVIDIA CUDA o DirectML. In questo caso salta i passaggi 2 e 3. Prosegui qui solo se vuoi gestire PyTorch manualmente.
+
 Linux e macOS:
 
 ```bash
@@ -270,9 +290,18 @@ source .venv/bin/activate
 Windows PowerShell:
 
 ```powershell
-py -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
+
+Windows Prompt dei comandi (`cmd.exe`):
+
+```bat
+py -3.12 -m venv .venv
+.\.venv\Scripts\activate.bat
+```
+
+Verifica con `python -c "import sys; print(sys.executable)"` che il percorso contenga `.venv` prima di installare i pacchetti.
 
 **3. Installa PyTorch e avvia GhePensAI Studio.** Installa prima `torch` e `torchaudio` compatibili con il tuo computer seguendo il [selettore ufficiale PyTorch](https://pytorch.org/get-started/locally/) (puoi scegliere anche la versione solo CPU).
 
@@ -297,7 +326,7 @@ ghepensai check
 
 ## Approfondimento tecnico
 
-### Riepilogo moduli ed esportazioni (`v0.8.0-beta`)
+### Riepilogo moduli ed esportazioni (`v0.8.01-beta`)
 
 | Modulo | Stato | Esportazioni |
 | --- | --- | --- |
@@ -327,6 +356,26 @@ Misure su AMD Radeon RX 7800 XT (16 GB VRAM, ROCm) e Ryzen 5 7600, profilo `STUD
 | Brano italiano in studio | ~3:00 | ~61 s | 0,34× |
 | Brano in studio, FLAC | ~5:30 | ~121 s | 0,37× |
 | Sala prove dal vivo | ~5:00 | ~150 s | 0,50× |
+
+#### Windows 11 x64 · STUDIO
+
+Test su Windows 11 build 26300, ROCm 10.2.0, Adrenalin 32.0.32031.5009, Python 3.12.10, Ryzen 5 7600 (6 core, 12 thread), 32 GB di RAM e Radeon RX 7800 XT da 16 GB. Brano *Can't Stop* dei Red Hot Chili Peppers (MP3, 278,5 s). Modelli già scaricati e tracce ricalcolate da zero, salvo le righe che indicano il riuso del basso. Anche PORTABLE è stato verificato su questo desktop.
+
+| Modulo / Fase | Modello / Motore | Tempo misurato | RTF |
+| --- | --- | ---: | ---: |
+| Caricamento audio | FFmpeg / soundfile | **0,55 s** | — |
+| **1. Sala Prove Mini-Mixer (6 tracce)** | `BS-RoFormer SW` (`overlap=4`, `batch_size=4`) | **56,5 s** | `0,20×` |
+| **2. Canzoniere AI — Totale** | Pipeline completa 5 fasi | **1 min 33 s** (`92,7 s`) | `0,33×` |
+| &nbsp;&nbsp;↳ 2.1 Separazione 2-stem | `Mel-Band RoFormer` | `69,0 s` | `0,25×` |
+| &nbsp;&nbsp;↳ 2.2 Ritmo e battute | `Beat This!` | `14,1 s` | `0,05×` |
+| &nbsp;&nbsp;↳ 2.3 Riconoscimento accordi | `Neural BTC 170` (106 accordi) | `1,9 s` | `0,01×` |
+| &nbsp;&nbsp;↳ 2.4 Trascrizione testo | `Whisper large-v3-turbo` (`cuda/float16` ROCm, 523 parole) | `7,4 s` | `0,03×` |
+| &nbsp;&nbsp;↳ 2.5 Allineamento & Struttura | Aligner + StructureDetector | `0,2 s` | — |
+| **3. Spartiti & Tab (Basso) — Da brano intero** | `BS-RoFormer SW` 6-stem + `Beat This!` + `pYIN` (624 note) | **1 min 17 s** (`76,8 s`) | `0,28×` |
+| &nbsp;&nbsp;↳ Solo `pYIN` su stem basso isolato | `pYIN` (CPU) | `6,3 s` | `0,02×` |
+| &nbsp;&nbsp;↳ Riutilizzando lo stem basso dal Mixer | `Beat This!` + `pYIN` | **20,4 s** | `0,07×` |
+| **Totale 3 moduli (separati, senza cache)** | Mixer + Canzoniere + Basso da brano intero | **~3 min 46 s** (`225,9 s`) | — |
+| **Totale 3 moduli (riutilizzando basso dal Mixer)** | Mixer + Canzoniere + Basso da Mixer | **~2 min 50 s** (`169,5 s`) | — |
 
 ### Architettura del progetto
 

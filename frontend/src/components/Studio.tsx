@@ -264,7 +264,7 @@ export function Navigation({
             title="Controlla aggiornamenti"
           >
             <DownloadCloud />
-            <span>{available ? 'Aggiorna Studio' : sys?.version || 'v0.8.0-beta'}</span>
+            <span>{available ? 'Aggiorna Studio' : sys?.version || 'v0.8.01-beta'}</span>
           </button>
           <button
             aria-label="Spegni Studio"

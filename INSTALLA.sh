@@ -20,7 +20,8 @@ for py in python3 python3.12 python3.13 python3.11 python3.10; do
         fi
         # macOS usa le wheel PyPI native. Il marker di mlx-whisper seleziona Apple Silicon.
         if ! .venv/bin/python -m ghepensai.dependencies 2>/dev/null || ! .venv/bin/python -m pip check; then
-            .venv/bin/python -m pip install -e .
+            .venv/bin/python -m pip install "pip>=26.1"
+            .venv/bin/python -m pip install --progress-bar on -e .
             .venv/bin/python -m pip check
         fi
         echo "Installazione macOS verificata. Avvia ./AVVIA.sh."

@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ghepensai.utils import find_ffmpeg
 from ghepensai.windows_gpu import GPU, inventory, key
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,8 +156,10 @@ def install(backend, name, target):
     index = None
     try:
         subprocess.run([sys.executable, "-m", "venv", folder], check=True)
+        # Barra nativa anche durante Installing collected packages.
+        subprocess.run([*pip, "install", "pip>=26.1"], check=True)
         print("Download e installazione librerie GPU/CPU. Possono servire diversi GB.", flush=True)
-        subprocess.run([*pip, "install", *spec], check=True)
+        subprocess.run([*pip, "install", "--progress-bar", "on", *spec], check=True)
         if backend in ("cuda", "rocm"):
             result = folder / "index"
             subprocess.run([*test, result], check=True, timeout=120)
@@ -173,7 +176,7 @@ def install(backend, name, target):
             )
         )
         subprocess.run(
-            [*pip, "install", "-c", pins, "-e", ".[directml]" if backend == "directml" else "."],
+            [*pip, "install", "--progress-bar", "on", "-c", pins, "-e", ".[directml]" if backend == "directml" else "."],
             check=True,
         )
         print("Verifica dipendenze e calcolo sul dispositivo...", flush=True)
@@ -209,7 +212,7 @@ def main():
     os.chdir(ROOT)
     build = sys.getwindowsversion().build
     print(f"Windows build {build} - Python {platform.python_version()}")
-    if not shutil.which("ffmpeg"):
+    if not find_ffmpeg():
         print("Attenzione: installare FFmpeg nel PATH prima di elaborare audio.")
     try:
         gpus = inventory()

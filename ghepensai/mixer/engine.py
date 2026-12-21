@@ -32,6 +32,7 @@ import numpy as np
 import soundfile as sf
 
 from ghepensai.models import MixerState, StemChannelState
+from ghepensai.utils import ensure_ffmpeg_in_path
 
 logger = logging.getLogger(__name__)
 
@@ -511,7 +512,7 @@ def _write_audio_file(
 
     if fmt == "mp3":
 
-        ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+        ffmpeg_bin = ensure_ffmpeg_in_path() or "ffmpeg"
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_wav = Path(tmp.name)
         try:

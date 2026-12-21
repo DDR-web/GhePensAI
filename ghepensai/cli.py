@@ -52,13 +52,18 @@ if (
     and "--help" not in _sys.argv
 ):
     from dotenv import load_dotenv
+
     from ghepensai.whisper_rocm import enable_whisper_rocm
 
     load_dotenv()
     enable_whisper_rocm()
 
 from ghepensai import config
-from ghepensai.hardware import HardwareBackendManager
+from ghepensai.hardware import (
+    AcceleratorType,
+    HardwareBackendManager,
+    _detect_unaccelerated_windows_gpu,
+)
 
 console = Console(highlight=True, legacy_windows=False)
 
@@ -97,6 +102,13 @@ def _print_banner() -> None:
         "  [dim]Mel-Band RoFormer 2-Stem  \u00b7  Beat This!  \u00b7  Neural BTC 170+  \u00b7  Whisper large-v3-turbo[/dim]"
     )
     console.print(f"  [bold cyan]\u26a1 {hw.short_badge}  [Tier: {tier_lbl}][/bold cyan]")
+    if hw.accelerator == AcceleratorType.CPU:
+        unaccel = _detect_unaccelerated_windows_gpu()
+        if unaccel:
+            console.print(
+                f"  [bold yellow]Attenzione:[/bold yellow] GPU dedicata rilevata ({unaccel}), "
+                "ma PyTorch attivo è solo CPU. Esegui [bold]INSTALLA.bat[/bold] e avvia con [bold]AVVIA.bat[/bold]."
+            )
     console.print()
 
 
@@ -412,8 +424,8 @@ def process(
                 frame_embs = btc_res.frame_embeddings
                 frame_times = btc_res.frame_times
             except Exception:
-                from ghepensai.chord_detector.chroma import ChromaExtractor
                 from ghepensai.chord_detector.chord_recognizer import recognize_chords
+                from ghepensai.chord_detector.chroma import ChromaExtractor
 
                 chroma_res = ChromaExtractor().extract(separated)
                 chord_timeline = recognize_chords(

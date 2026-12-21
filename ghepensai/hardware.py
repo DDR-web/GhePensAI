@@ -223,6 +223,53 @@ def _can_load_cublas12() -> bool:
     return False
 
 
+def _select_best_cuda_device() -> int:
+    """
+    Sceglie l'indice della GPU dedicata migliore quando sono presenti più GPU
+    (es. GPU integrata + dedicata AMD/NVIDIA) senza `HIP_VISIBLE_DEVICES`/`CUDA_VISIBLE_DEVICES`.
+    """
+    count = torch.cuda.device_count()
+    if count <= 1:
+        return 0
+
+    if sys.platform == "win32":
+        try:
+            from ghepensai.windows_gpu import inventory, key
+
+            ranked = [key(g.name) for g in inventory()]
+            torch_names = [key(torch.cuda.get_device_name(i)) for i in range(count)]
+            for target in ranked:
+                if target in torch_names:
+                    return torch_names.index(target)
+        except Exception:
+            pass
+
+    def _score(idx: int) -> tuple[bool, int]:
+        name = torch.cuda.get_device_name(idx).lower()
+        is_integrated = any(
+            tok in name for tok in ("radeon(tm) graphics", "uhd graphics", "iris", "vega")
+        )
+        mem = getattr(torch.cuda.get_device_properties(idx), "total_memory", 0)
+        return (not is_integrated, mem)
+
+    return max(range(count), key=_score)
+
+
+def _detect_unaccelerated_windows_gpu() -> str | None:
+    """Su Windows, segnala se esiste una GPU dedicata DXGI non usata dal PyTorch corrente."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from ghepensai.windows_gpu import inventory
+
+        for gpu in inventory():
+            if gpu.memory >= 2 * (1024 ** 3):
+                return f"{gpu.name} ({gpu.memory / (1024 ** 3):.1f} GiB)"
+    except Exception:
+        pass
+    return None
+
+
 class HardwareBackendManager:
     """Singleton/Utility per auto-detection hardware e selezione device per task."""
 
@@ -256,8 +303,15 @@ class HardwareBackendManager:
         # 2. CUDA / AMD ROCm (HIP espone l'interfaccia torch.cuda)
         if torch.cuda.is_available():
             try:
-                dev_name = torch.cuda.get_device_name(0)
-                props = torch.cuda.get_device_properties(0)
+                dev_idx = _select_best_cuda_device()
+                if dev_idx:
+                    try:
+                        torch.cuda.set_device(dev_idx)
+                    except Exception:
+                        logger.debug("Impossibile impostare la GPU predefinita", exc_info=True)
+                target_dev = torch.device(f"cuda:{dev_idx}" if dev_idx else "cuda")
+                dev_name = torch.cuda.get_device_name(dev_idx)
+                props = torch.cuda.get_device_properties(dev_idx)
                 vram_gb = round(getattr(props, "total_memory", 0) / (1024 ** 3), 1)
                 is_rocm = getattr(torch.version, "hip", None) is not None
 
@@ -267,7 +321,7 @@ class HardwareBackendManager:
 
                 supports_complex = True
                 try:
-                    _x = torch.zeros(16, dtype=torch.complex64, device="cuda")
+                    _x = torch.zeros(16, dtype=torch.complex64, device=target_dev)
                     _ = torch.fft.fft(_x)
                     del _x
                 except Exception:
@@ -276,7 +330,7 @@ class HardwareBackendManager:
                 accel_type = AcceleratorType.ROCM if is_rocm else AcceleratorType.CUDA
                 cls._cached_profile = HardwareProfile(
                     accelerator=accel_type,
-                    torch_device=torch.device("cuda"),
+                    torch_device=target_dev,
                     device_name=dev_name,
                     vram_gb=vram_gb,
                     physical_cores=physical_cores,
@@ -340,6 +394,14 @@ class HardwareBackendManager:
             pass
 
         # 5. Fallback CPU
+        unaccel_gpu = _detect_unaccelerated_windows_gpu()
+        if unaccel_gpu:
+            logger.warning(
+                "GPU dedicata rilevata (%s), ma PyTorch (%s) non ha backend GPU attivo. "
+                "Esegui INSTALLA.bat e avvia con AVVIA.bat per usare la GPU.",
+                unaccel_gpu,
+                getattr(torch, "__version__", "?"),
+            )
         cls._cached_profile = HardwareProfile(
             accelerator=AcceleratorType.CPU,
             torch_device=torch.device("cpu"),

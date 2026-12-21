@@ -1,15 +1,18 @@
 """Avvia l'ultimo ambiente verificato, o la .venv delle installazioni precedenti."""
 
 import json
+import os
 import subprocess
 import sys
 
+from ghepensai.utils import ensure_ffmpeg_in_path
 from ghepensai.windows_setup import ACTIVE, BASE, ROOT, environment
 
 
 def main():
     folder = ROOT / ".venv"
-    env = None
+    ensure_ffmpeg_in_path()
+    env = os.environ.copy()
     if ACTIVE.exists():
         state = json.loads(ACTIVE.read_text())
         folder = BASE / state["folder"]
