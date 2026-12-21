@@ -1,4 +1,4 @@
 """GhePensAI — Automazione workflow musicale per band."""
 
-__version__ = "0.8.1b0"
+__version__ = "0.8.2b0"
 

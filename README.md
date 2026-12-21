@@ -420,7 +420,7 @@ ghepensai check
 
 ## Approfondimento tecnico
 
-### Riepilogo moduli ed esportazioni (`v0.8.01-beta`)
+### Riepilogo moduli ed esportazioni (`v0.8.02-beta`)
 
 | Modulo | Stato | Esportazioni |
 | --- | --- | --- |
