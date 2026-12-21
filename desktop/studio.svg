@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 36 36">
+  <rect width="36" height="36" rx="11" fill="#ffd300"/>
+  <!-- Lucide AudioLines, as used in Studio.tsx. See lucide-LICENSE.txt. -->
+  <path transform="translate(5 5) scale(1.08333333)" d="M2 10v3 M6 6v11 M10 3v18 M14 8v7 M18 5v13 M22 10v3" fill="none" stroke="#090909" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

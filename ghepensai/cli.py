@@ -163,6 +163,24 @@ def _find_free_port(host: str, preferred_port: int) -> int:
 
 def _open_studio_window(url: str) -> None:
     """Apre una finestra App dedicata senza barre browser se disponibile, altrimenti browser."""
+    python = os.getenv("GHEPENSAI_WINDOW_PYTHON")
+    engine = os.getenv("GHEPENSAI_WINDOW_ENGINE")
+    if python and engine:
+        folder = config.PROJECT_ROOT / "desktop"
+        env = os.environ.copy()
+        if _sys.platform == "linux":
+            env["LD_LIBRARY_PATH"] = str(folder) + os.pathsep + env.get("LD_LIBRARY_PATH", "")
+        window = subprocess.Popen(
+            [python, "-I", str(folder / "window.py"), engine, url],
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW if _sys.platform == "win32" else 0,
+        )
+        try:
+            if window.wait(timeout=2) == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return
+        logging.warning("Finestra desktop non disponibile. Apro Studio nel browser.")
     browser_bins = (
         "google-chrome",
         "google-chrome-stable",

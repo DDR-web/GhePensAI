@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="88" height="88" alt="Logo GhePensAI" />
+<img src="desktop/studio.png" width="88" height="88" alt="Logo GhePensAI" />
 
 # GhePensAI Studio
 
@@ -13,7 +13,11 @@ Trasforma una registrazione audio — ad esempio una prova registrata in sala co
 [![Stack FastAPI e React 19](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura-del-progetto)
 [![100% locale](https://img.shields.io/badge/100%25-locale-3B82F6?style=flat-square)](#come-installarlo-e-avviarlo)
 
-**[Installa su Windows](#windows-10-e-11-x64) · [Zorin / Ubuntu](#zorin-os-e-ubuntu-x86-64) · [macOS](#macos) · [Riapri Studio](#come-riaprire-studio)**
+**Scarica GhePensAI Studio [v0.8.03-beta](https://github.com/DDR-web/GhePensAI/releases/tag/v0.8.03-beta)**
+
+[Zorin e Ubuntu · DEB](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-amd64.deb) · [Linux · AppImage](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-x86_64.AppImage) · [Windows · EXE](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-x64.exe) · [Mac Apple Silicon · ZIP](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-arm64.app.zip)
+
+[Istruzioni per l’app](#app-desktop) · [Installazione manuale](#installazione-manuale)
 
 </div>
 
@@ -260,6 +264,25 @@ L’ingombro dipende soprattutto dalle librerie della GPU e dai modelli scaricat
 
 ## Come installarlo e avviarlo
 
+### App desktop
+
+Scegli un solo pacchetto. Per l’app desktop puoi saltare tutti i comandi dell’installazione manuale. Questa prerelease è sperimentale. I pacchetti sono privi di firma digitale e il sistema potrebbe bloccarne l’apertura.
+
+| Download diretto | Come aprire Studio |
+| --- | --- |
+| [Zorin e Ubuntu · DEB](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-amd64.deb) | Su Zorin o Ubuntu x86-64 apri il file, scegli **Installa** e cerca **GhePensAI Studio** nel menu delle applicazioni. |
+| [Linux · AppImage](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-x86_64.AppImage) | Su Linux x86-64 con FUSE consenti l’esecuzione in **Proprietà → Permessi**, poi apri il file. |
+| [Windows · EXE](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-x64.exe) | Su Windows x64 conserva il file e aprilo con un doppio clic a ogni avvio. |
+| [Mac Apple Silicon · ZIP](https://github.com/DDR-web/GhePensAI/releases/download/v0.8.03-beta/GhePensAI-0.8.3b0-arm64.app.zip) | Estrai lo ZIP, trascina **GhePensAI.app** in **Applicazioni** e aprila. |
+
+**Su Zorin con NVIDIA** usa il DEB e verifica che il driver proprietario sia attivo prima del primo avvio. L’app sceglie le librerie CUDA in base al driver. Con una RTX 3050 da 4 GB il profilo Auto dovrebbe indicare **PORTABLE**. Controlla che la GPU sia riconosciuta anche in questo profilo. Se compare CPU, consulta la [guida Linux](docs/linux-gpu.md) e il file `installazione.log`.
+
+Studio si apre in una finestra dedicata con il simbolo dell’onda audio gialla e nera. Python e l’interfaccia sono inclusi. Al primo avvio resta connesso a Internet mentre l’app scarica FFmpeg, il motore grafico Qt WebEngine e le librerie AI. Tieni a disposizione [spazio sufficiente](#quale-profilo-scegliere-e-requisiti-di-sistema) anche per i modelli, che si scaricano al primo utilizzo. Se il motore grafico non parte, Studio prova ad aprirsi nel browser. Per riaprirlo usa sempre la stessa app.
+
+L’app crea una nuova libreria separata dalle installazioni manuali. I risultati, le preferenze e i file `installazione.log` e `studio.log` restano in `~/.local/share/GhePensAI` su Linux (o nella directory dati XDG), `%LOCALAPPDATA%\GhePensAI` su Windows e `~/Library/Application Support/GhePensAI` su Mac. Rimuovere il pacchetto lascia questi dati sul disco.
+
+### Installazione manuale
+
 Scegli il tuo sistema e segui solo la sua sezione. **INSTALLA** prepara il programma una volta sola. **AVVIA** lo apre ogni volta che vuoi usarlo. L’interfaccia è già pronta. Su Windows e Linux il programma di installazione sceglie le librerie per la scheda video e verifica se funzionano.
 
 Prima di iniziare, aggiorna il driver della scheda video, collegati a Internet e controlla lo [spazio libero](#quale-profilo-scegliere-e-requisiti-di-sistema). Il download può occupare diversi GB. I comandi creano la cartella `GhePensAI` nella tua cartella personale. Se hai già Studio, vai agli [aggiornamenti](#aggiornamenti-e-pulizia-del-disco).
@@ -320,6 +343,8 @@ bash INSTALLA.sh && bash AVVIA.sh
 ```
 
 ### Come riaprire Studio
+
+Per l’app desktop segui la [tabella dei pacchetti](#app-desktop). Le istruzioni qui sotto valgono solo per l’installazione manuale.
 
 | Sistema | Ogni volta che vuoi usare Studio |
 | --- | --- |
@@ -420,7 +445,7 @@ ghepensai check
 
 ## Approfondimento tecnico
 
-### Riepilogo moduli ed esportazioni (`v0.8.02-beta`)
+### Riepilogo moduli ed esportazioni (`v0.8.03-beta`)
 
 | Modulo | Stato | Esportazioni |
 | --- | --- | --- |
