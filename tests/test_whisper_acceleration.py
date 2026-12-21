@@ -142,3 +142,40 @@ def test_whisper_shared_onset_preserves_end(ends):
     assert words[-1].end_time == ends[-1]
     assert all(w.start_time < w.end_time for w in words)
     assert all(a.end_time == b.start_time for a, b in zip(words, words[1:]))
+
+
+def test_cuda13_whisper_recovery(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    lib = tmp_path / "nvidia/cu13/lib/libcublas.so.13"
+    lib.parent.mkdir(parents=True)
+    lib.touch()
+    profile = SimpleNamespace(accelerator=AcceleratorType.CUDA)
+    with (
+        patch.object(Hardware, "detect_profile", return_value=profile),
+        patch("ctranslate2.get_cuda_device_count", return_value=1),
+        patch("ghepensai.hardware._can_load_cublas12", side_effect=[False, True]),
+    ):
+        assert Hardware.get_device_for_task("whisper") == "cpu"
+        assert "nvidia-cublas-cu12" in caplog.text
+        assert Hardware.get_device_for_task("whisper") == "cuda"
+
+
+@pytest.mark.parametrize("backend,vram,small", [
+    (AcceleratorType.CUDA, 3.7, True),
+    (AcceleratorType.CUDA, 6.0, False),
+    (AcceleratorType.ROCM, 4.0, False),
+])
+def test_qwen_plan_matches_runtime(tmp_path, backend, vram, small):
+    from ghepensai import config
+    from ghepensai.transcriber.qwen_asr_adapter import Qwen3ASRAdapter
+
+    profile = SimpleNamespace(accelerator=backend, vram_gb=vram)
+    with patch.object(Hardware, "detect_profile", return_value=profile):
+        adapter = Qwen3ASRAdapter(device="cuda", tier="studio")
+        expected = config.QWEN_ASR_PORTABLE_MODEL if small else config.QWEN_ASR_STUDIO_MODEL
+        assert adapter.asr_model_name == expected
+        for asr in ("qwen3", "qwen3-1.7b"):
+            plan = ModelManager(tmp_path).plan("songbook", "studio", False, asr)
+            key = "qwen3_asr_0_6b" if small else "qwen3_asr_1_7b"
+            assert key in [m["id"] for m in plan["models"]]

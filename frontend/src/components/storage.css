@@ -1,0 +1,138 @@
+.preferences:has(.storage) {
+  width: min(690px, 96vw);
+}
+.storage-total,
+.storage-search,
+.storage footer,
+.storage h3,
+.storage button,
+.storage-alert strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.storage-total,
+.storage h3 {
+  justify-content: space-between;
+}
+.storage-total strong {
+  font-size: 1.55rem;
+  color: var(--accent);
+  margin-right: 5px;
+}
+.storage-search {
+  margin: 14px 0;
+}
+.storage-search input {
+  min-width: 0;
+  flex: 1;
+  background: var(--base);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 0.88rem;
+}
+.storage-list {
+  height: clamp(170px, 42dvh, 460px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 8px;
+}
+.storage-list h3 {
+  margin: 0;
+  padding: 12px 0;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  color: var(--accent);
+}
+.storage-list label {
+  gap: 12px;
+  cursor: pointer;
+}
+.storage-confirm input,
+.storage-list label input {
+  margin: 0 !important;
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.storage-list label span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.storage-list label small {
+  display: block;
+  color: #aaaab4;
+  margin-top: 3px;
+}
+.storage-list label b {
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: #ccc;
+}
+.storage-list label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.storage footer {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  font-size: 0.83rem;
+}
+.storage footer span {
+  margin-right: auto;
+}
+.storage button {
+  border-radius: 8px;
+  padding: 7px;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+.storage .storage-action {
+  background: var(--accent);
+  color: #141414;
+  padding: 10px 12px;
+}
+.storage-alert strong,
+.storage [role='alert'] {
+  color: #ff9797;
+}
+.storage-alert ~ footer .storage-action {
+  background: #ff9797;
+}
+.storage button:disabled {
+  opacity: 0.45;
+}
+.storage .storage-action:hover:not(:disabled) {
+  background: white;
+  color: #141414;
+}
+@media (max-width: 540px) {
+  .storage footer span {
+    width: 100%;
+  }
+  .storage footer {
+    justify-content: space-between;
+  }
+  .storage-search {
+    flex-wrap: wrap;
+  }
+  .storage-list {
+    height: 34dvh;
+  }
+}
+
+.storage-confirm {
+  gap: 10px;
+  cursor: pointer;
+}
+.storage-alert ~ .storage-list {
+  height: clamp(150px, 33dvh, 400px);
+}
+.storage .storage-action:disabled {
+  color: #141414;
+  cursor: not-allowed;
+}

@@ -249,11 +249,25 @@ def test_model_plans(studio, operation, tier, expected, monkeypatch):
 
 
 def test_manual_studio_low_vram():
-    sep = SimpleNamespace(torch_device_cpu="cpu", torch_device="cuda", use_autocast=True)
-    SmartAudioSeparator._studio_device(
-        sep, SimpleNamespace(accelerator=AcceleratorType.CUDA, vram_gb=4)
+    # GPU CUDA 4 GB (>= 3.5 GiB): usa CUDA con autocast + guardia OOM
+    sep_4g = SimpleNamespace(torch_device_cpu="cpu", torch_device="cuda", use_autocast=False)
+    assert SmartAudioSeparator._studio_device(
+        sep_4g, SimpleNamespace(accelerator=AcceleratorType.CUDA, vram_gb=4, supports_fp16=True)
     )
-    assert sep.torch_device == "cpu" and not sep.use_autocast
+    assert sep_4g.torch_device == "cuda" and sep_4g.use_autocast
+
+    # GPU CUDA < 3.5 GiB o ROCm < 7.5 GiB: fallback su CPU
+    sep_2g = SimpleNamespace(torch_device_cpu="cpu", torch_device="cuda", use_autocast=True)
+    assert not SmartAudioSeparator._studio_device(
+        sep_2g, SimpleNamespace(accelerator=AcceleratorType.CUDA, vram_gb=2)
+    )
+    assert sep_2g.torch_device == "cpu" and not sep_2g.use_autocast
+
+    sep_rocm = SimpleNamespace(torch_device_cpu="cpu", torch_device="cuda", use_autocast=True)
+    assert not SmartAudioSeparator._studio_device(
+        sep_rocm, SimpleNamespace(accelerator=AcceleratorType.ROCM, vram_gb=4)
+    )
+    assert sep_rocm.torch_device == "cpu" and not sep_rocm.use_autocast
 
 
 def test_partial_whisper(tmp_path):
@@ -339,3 +353,20 @@ def test_gp5_download(studio):
     assert response.status_code == 200
     assert response.headers["content-disposition"].endswith('-drop_d.gp5"')
     assert guitarpro.parse(BytesIO(response.content)).tracks[0].strings[-1].value == 26
+
+
+def test_legacy_drop_d_tab(studio):
+    import json
+
+    client, jobs = studio
+    key = "a" * 32
+    folder = jobs.store.projects_dir / "_scores" / key
+    folder.mkdir(parents=True)
+    notes = [dict(pitch=26, start=0, end=.5), dict(pitch=67, start=.5, end=1)]
+    (folder / "score.json").write_text(json.dumps(dict(title="Test", notes=notes)))
+    url = "/api/scores/" + key
+    score = client.get(url).json()
+    assert score["tuning"] == "drop_d"
+    assert score["tabs"]["drop_d"]["positions"] == [[4, 0], [1, 24]]
+    assert "Drop D" in client.get(url + "/tab").text
+    assert "Standard" in client.get(url + "/tab?tuning=standard").text

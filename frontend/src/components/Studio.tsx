@@ -1,3 +1,4 @@
+import { Storage } from './Storage';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Scissors,
@@ -9,6 +10,7 @@ import {
   DownloadCloud,
   FileMusic,
   HardDrive,
+  FolderOpen,
   ListMusic,
   Power,
   Settings,
@@ -194,7 +196,7 @@ export function Navigation({
   available: boolean;
   unsaved: boolean;
 }) {
-  const [page, setPage] = useState<'settings' | 'help' | null>(null);
+  const [page, setPage] = useState<'settings' | 'help' | 'storage' | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const { prefs, update } = useContext(StudioContext);
   useEffect(() => {
@@ -209,6 +211,7 @@ export function Navigation({
   const tools = [
     [ListMusic, 'Scaletta PDF', actions.setlist],
     [HardDrive, 'Modelli AI', actions.models],
+    [FolderOpen, 'Cache e progetti', () => setPage('storage')],
     [CircleHelp, 'Guida', () => setPage('help')],
     [Settings, 'Impostazioni', () => setPage('settings')],
   ] as const;
@@ -247,9 +250,9 @@ export function Navigation({
         </nav>
         <div className="tools">
           <small>Strumenti</small>
-          {tools.slice(0, 2).map(tool)}
+          {tools.slice(0, 3).map(tool)}
         </div>
-        <div className="utilities">{tools.slice(2).map(tool)}</div>
+        <div className="utilities">{tools.slice(3).map(tool)}</div>
         <div className="system">
           {sys && (
             <div title={sys.short_badge}>
@@ -286,12 +289,12 @@ export function Navigation({
         >
           <article>
             <header>
-              <h2>{page === 'help' ? 'Guida a GhePensAI' : 'Impostazioni'}</h2>
+              <h2>{page === 'storage' ? 'Cache e progetti' : page === 'help' ? 'Guida a GhePensAI' : 'Impostazioni'}</h2>
               <button aria-label="Chiudi" onClick={() => dialog.current?.close()}>
                 <X />
               </button>
             </header>
-            {page === 'help' ? (
+            {page === 'storage' ? <Storage /> : page === 'help' ? (
               <>
                 <p>
                   {tips.studio[1]} {tips.studio[2]}

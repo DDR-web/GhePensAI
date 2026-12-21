@@ -22,7 +22,7 @@ const lengths: Record<number, string> = {
   4: '1/8 terzina',
   3: '1/16',
 };
-const tunings = { standard: ['Standard', 28, 63], drop_d: ['Drop D', 26, 63], eb: ['Mi♭', 27, 62] } as const;
+const tunings = { standard: ['Standard', 28, 67], drop_d: ['Drop D', 26, 67], eb: ['Mi♭', 27, 66] } as const;
 const btn = 'rounded-lg bg-zinc-800 px-3 py-2 hover:text-brand disabled:opacity-40';
 const main =
   'flex items-center justify-center gap-2 rounded-lg bg-brand px-4 py-3 font-bold text-black disabled:opacity-40';
@@ -204,7 +204,7 @@ export function ScoreImport({ ready, score }: { ready: (id: string) => Promise<v
   const problem = part && firstProblem(part);
   return (
     <div className="space-y-3 text-sm">
-      <p>Linea singola di basso · 4 corde · 20 tasti · 2/4, 3/4 o 4/4</p>
+      <p>Linea singola di basso · 4 corde · 24 tasti · 2/4, 3/4 o 4/4</p>
       {score ? (
         <p className="text-amber-300">
           L’originale resta in libreria.{' '}

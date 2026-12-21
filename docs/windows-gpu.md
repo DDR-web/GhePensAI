@@ -25,7 +25,7 @@ Il setup ordina le GPU per memoria dedicata e prova ROCm per i modelli Radeon
 elencati in `windows_setup.py` o CUDA per NVIDIA. Su RX 7800 XT installa le
 librerie AMD per gfx1101. Verifica che PyTorch veda la scheda selezionata
 come dispositivo logico zero e controlla il calcolo FP16 e la FFT complessa.
-Con almeno 7,5 GiB e profilo automatico, ROCm e CUDA attivano STUDIO.
+Con almeno 7,5 GiB e profilo automatico, ROCm e CUDA attivano STUDIO. Con 16 GB di RAM e una NVIDIA da 4 GB (almeno 3,5 GiB utilizzabili) seleziona STUDIO manualmente. Consigliamo 8 GB di VRAM per avere più margine. Sotto 6 GiB CUDA, Qwen3-ASR usa 0.6B anche selezionando 1.7B. La prova su RTX 3050 Laptop è stata eseguita su Linux.
 
 Se un tentativo fallisce, leggi l'errore prima del tentativo successivo.
 Il setup può scaricare altre librerie per provare DirectML e infine CPU.

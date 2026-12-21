@@ -9,6 +9,7 @@ export type ReverbType = 'room' | 'hall' | 'church';
 export type AsrEngine = 'whisper' | 'qwen3' | 'qwen3-0.6b' | 'qwen3-1.7b';
 
 export interface SystemInfo {
+  instance_id?: string;
   app_name: string;
   version: string;
   accelerator: string;
@@ -43,6 +44,7 @@ export interface UpdateApplyResult {
   new_commit: string;
   new_version: string;
   installed_deps: string[];
+  previous_instance?: string;
   restarting: boolean;
 }
 

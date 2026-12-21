@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .bass import Note, RawPerformance
 from .rhythm import duration_label
-from .tablature import TUNINGS, fingering
+from .tablature import DEFAULT_FRETS, TUNINGS, fingering
 
 
 class Event(BaseModel):
@@ -47,7 +47,7 @@ def edit_sequence(sheet, recording):
     for i, n in enumerate(sheet.notes, 1):
         if not (0 <= n.start < n.end <= recording["duration"]) or (notes and n.start < notes[-1].end):
             raise ValueError(f"Controlla i tempi della nota {i}.")
-        if not any(0 <= n.pitch - p <= 20 for p in TUNINGS[sheet.tuning].pitches):
+        if not any(0 <= n.pitch - p <= DEFAULT_FRETS for p in TUNINGS[sheet.tuning].pitches):
             raise ValueError(f"Nota {i} fuori estensione.")
         notes.append(Note(n.pitch, n.start, n.end, 88, 1.0))
     return RawPerformance(recording["duration"], notes), None
@@ -219,7 +219,7 @@ def convert(sheet, recording=None):
             if e.tied and (pitch is None or pitch != previous):
                 raise ValueError(f"Legatura incoerente alla battuta {i + 1}.")
             if pitch is not None:
-                if not any(0 <= pitch - p <= 20 for p in tuning.pitches):
+                if not any(0 <= pitch - p <= DEFAULT_FRETS for p in tuning.pitches):
                     raise ValueError(
                         f"Battuta {i + 1}, nota {len(events) + 1} fuori estensione. Verifica ottava e accordatura."
                     )

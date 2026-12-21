@@ -9,6 +9,8 @@ class Tuning(NamedTuple):
     pitches: tuple[int, ...]
 
 
+DEFAULT_FRETS = 24
+
 TUNINGS = {
     "standard": Tuning("Standard", ("G", "D", "A", "E"), (43, 38, 33, 28)),
     "drop_d": Tuning("Drop D", ("G", "D", "A", "D"), (43, 38, 33, 26)),
@@ -27,7 +29,7 @@ def _movement(a: Position, b: Position) -> float:
     return abs(a.string - b.string) * 0.6 + 0.2 * distance + max(0, distance - 3)
 
 
-def fingering(notes: list[dict], tuning: Tuning, frets: int = 20) -> list[Position | None]:
+def fingering(notes: list[dict], tuning: Tuning, frets: int = DEFAULT_FRETS) -> list[Position | None]:
     result = [None] * len(notes)
     costs = {}
     back = []
@@ -66,9 +68,61 @@ def fingering(notes: list[dict], tuning: Tuning, frets: int = 20) -> list[Positi
     return result
 
 
-def text_tab(score: dict, tuning: Tuning) -> str:
+def _note_dict(note) -> dict:
+    if isinstance(note, dict):
+        return note
+    return {
+        "pitch": int(note.pitch),
+        "start": float(getattr(note, "start", 0.0)),
+        "end": float(getattr(note, "end", 0.25)),
+        "confidence": float(getattr(note, "confidence", 1.0)),
+    }
+
+
+def detect_tuning(notes: list, frets: int = DEFAULT_FRETS) -> str:
+    """
+    Riconosce automaticamente l'accordatura del basso (`standard`, `drop_d`, `eb`).
+
+    - Mantiene `standard` come default sicuro quando tutte le note rientrano in E1..G4.
+    - Rileva `drop_d` quando sono presenti note affidabili sul Re basso (D1, MIDI 26),
+      fuori estensione sia in Standard sia in Mi♭.
+    - Rileva `eb` quando è presente il Mi♭ basso (Eb1, MIDI 27) senza D1, salvo che
+      il brano richieda il G4 (24° tasto in Drop D) o risulti più naturale in Drop D.
+    """
+    if not notes:
+        return "standard"
+
+    items = [_note_dict(n) for n in notes]
+
+    def _has_reliable_pitch(target: int) -> bool:
+        matches = [n for n in items if n["pitch"] == target]
+        if not matches:
+            return False
+        if len(items) <= 10 or len(matches) >= 2:
+            return True
+        n = matches[0]
+        conf = float(n.get("confidence", 1.0))
+        dur = float(n.get("end", 0.25)) - float(n.get("start", 0.0))
+        return conf >= 0.35 and dur >= 0.12
+
+    if _has_reliable_pitch(26):
+        return "drop_d"
+
+    if _has_reliable_pitch(27):
+        if _has_reliable_pitch(TUNINGS["drop_d"].pitches[0] + frets):
+            return "drop_d"
+        eb_pos = fingering(items, TUNINGS["eb"], frets=frets)
+        dd_pos = fingering(items, TUNINGS["drop_d"], frets=frets)
+        eb_score = sum(p.fret for p in eb_pos if p is not None)
+        dd_score = sum(p.fret for p in dd_pos if p is not None)
+        return "eb" if eb_score <= dd_score else "drop_d"
+
+    return "standard"
+
+
+def text_tab(score: dict, tuning: Tuning, frets: int = DEFAULT_FRETS) -> str:
     notes = score["notes"]
-    positions = fingering(notes, tuning)
+    positions = fingering(notes, tuning, frets=frets)
     if rhythm := score.get("rhythm"):
         lines = [f"{score['title']} — Basso · {tuning.name} · {rhythm['meter']}/4 · {rhythm['bpm']} BPM",
                  "P = pausa, ~ = legatura, ? = fuori estensione, . = punto, T = terzina"]
@@ -93,7 +147,7 @@ def text_tab(score: dict, tuning: Tuning) -> str:
             lines.append("   " + "".join(durations))
         return "\n".join(lines) + "\n"
     lines = [
-        f"{score['title']} — Basso · {tuning.name} · 20 tasti",
+        f"{score['title']} — Basso · {tuning.name} · {frets} tasti",
         "Una colonna per nota, senza durate. ? = fuori estensione.",
     ]
     for start in range(0, len(notes), 16):

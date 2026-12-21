@@ -219,6 +219,8 @@ class ModelManager:
             ids.append("btc_neural_170")
             if asr in ("qwen3", "qwen3-1.7b", "qwen3-0.6b"):
                 large = studio if asr == "qwen3" else asr == "qwen3-1.7b"
+                if large and HardwareBackendManager.qwen_requires_small_model():
+                    large = False
                 ids.extend(
                     ["qwen3_asr_1_7b" if large else "qwen3_asr_0_6b", "qwen3_forced_aligner"]
                 )

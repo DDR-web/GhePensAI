@@ -441,15 +441,17 @@ export default function App() {
 
       let restartedVersion = res.new_version || 'updated';
       let backOnline = false;
-      for (let attempt = 0; attempt < 45; attempt++) {
-        setUpdateProgress(Math.min(95, 65 + Math.round((attempt / 45) * 30)));
+      for (let attempt = 0; attempt < 120; attempt++) {
+        setUpdateProgress(Math.min(95, 65 + Math.round((attempt / 120) * 30)));
         try {
-          const resp = await fetch(`/api/system/info?t=${Date.now()}`, { cache: 'no-store' });
+          const resp = await fetch(`/api/system/info?t=${Date.now()}`, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
           if (resp.ok) {
             const info = (await resp.json()) as SystemInfo;
-            restartedVersion = info.version || restartedVersion;
-            backOnline = true;
-            break;
+            if (info.version === res.new_version && (!res.previous_instance || info.instance_id !== res.previous_instance)) {
+              restartedVersion = info.version;
+              backOnline = true;
+              break;
+            }
           }
         } catch {
           // Server ancora in riavvio
@@ -457,12 +459,9 @@ export default function App() {
         await new Promise((r) => window.setTimeout(r, 700));
       }
 
+      if (!backOnline) throw new Error('Studio non risponde ancora. Controlla il terminale e riapri con AVVIA se il server si è arrestato.');
       setUpdateProgress(100);
-      setUpdateStageText(
-        backOnline
-          ? `Aggiornato a ${restartedVersion}! Ricaricamento...`
-          : 'Aggiornamento completato! Ricaricamento...',
-      );
+      setUpdateStageText(`Aggiornato a ${restartedVersion}! Ricaricamento...`);
       await new Promise((r) => window.setTimeout(r, 350));
       window.location.replace(`/?v=${encodeURIComponent(restartedVersion)}&t=${Date.now()}`);
     } catch (err) {
@@ -554,7 +553,7 @@ export default function App() {
 
   const handleDeleteProject = async (pid: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Eliminare il progetto dal Canzoniere?')) return;
+    if (!confirm('Eliminare il progetto dal Canzoniere? Perderai testo, accordi e correzioni. Per ricrearli dovrai analizzare di nuovo il brano.')) return;
     await api.deleteProject(pid);
     if (activeProject?.project_id === pid) {
       setActiveProject(null);

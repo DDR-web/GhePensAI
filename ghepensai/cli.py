@@ -209,7 +209,17 @@ def studio(
     _print_banner()
 
     # Se un'istanza GhePensAI Studio è già attiva sulla porta preferita, riaprila senza duplicare GB in RAM
-    if not no_open:
+    # La versione 0.8.01 passa --no-open anche dopo un avvio grafico.
+    restarting = os.environ.pop("GHEPENSAI_RESTART", "") == "1"
+    if (
+        not restarting
+        and no_open
+        and os.getenv("GHEPENSAI_ACTUAL_PORT") == str(port)
+        and os.getenv("GHEPENSAI_AUTO_SHUTDOWN") == "1"
+    ):
+        restarting, no_open = True, False
+    os.environ["GHEPENSAI_NO_OPEN"] = "1" if no_open else "0"
+    if not no_open and not restarting:
         existing_url = f"http://{host}:{port}"
         try:
             with urllib.request.urlopen(f"{existing_url}/api/system/info", timeout=0.6) as resp:
@@ -221,7 +231,7 @@ def studio(
             pass
 
     os.environ["GHEPENSAI_AUTO_SHUTDOWN"] = "1" if (auto_shutdown and not no_open) else "0"
-    actual_port = _find_free_port(host, port)
+    actual_port = port if restarting else _find_free_port(host, port)
     os.environ["GHEPENSAI_ACTUAL_HOST"] = str(host)
     os.environ["GHEPENSAI_ACTUAL_PORT"] = str(actual_port)
     url = f"http://{host}:{actual_port}"
@@ -236,24 +246,28 @@ def studio(
     console.print(f"  [bold green]Studio URL:[/bold green]  [bold white]{url}[/bold white]")
     console.print("  [dim]Premi Ctrl+C per arrestare il server locale.[/dim]\n")
 
+    import uvicorn
+
+    from ghepensai.server.app import app as studio_app
+
     if not no_open:
         def _wait_and_launch() -> None:
             health_url = f"{url}/api/system/info"
-            for _ in range(40):
+            for _ in range(120):
                 try:
                     with urllib.request.urlopen(health_url, timeout=1.0) as resp:
                         if resp.status == 200:
-                            break
-                except Exception:
-                    time.sleep(0.25)
-            _open_studio_window(f"{url}/?v={config.VERSION}")
+                            if not restarting or not studio_app.state.window_loaded.wait(6):
+                                _open_studio_window(f"{url}/?v={config.VERSION}")
+                            return
+                except OSError:
+                    pass
+                time.sleep(0.25)
 
         threading.Thread(target=_wait_and_launch, daemon=True).start()
 
-    import uvicorn
-
     uvicorn.run(
-        "ghepensai.server.app:app",
+        studio_app,
         host=host,
         port=actual_port,
         log_level="warning",

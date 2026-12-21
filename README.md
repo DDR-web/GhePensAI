@@ -13,6 +13,8 @@ Trasforma una registrazione audio — ad esempio una prova registrata in sala co
 [![Stack FastAPI e React 19](https://img.shields.io/badge/stack-FastAPI%20%2B%20React%2019-F97316?style=flat-square)](#architettura-del-progetto)
 [![100% locale](https://img.shields.io/badge/100%25-locale-3B82F6?style=flat-square)](#come-installarlo-e-avviarlo)
 
+**[Installa su Windows](#windows-10-e-11-x64) · [Zorin / Ubuntu](#zorin-os-e-ubuntu-x86-64) · [macOS](#macos) · [Riapri Studio](#come-riaprire-studio)**
+
 </div>
 
 ---
@@ -183,7 +185,7 @@ Ogni fase di GhePensAI ha un profilo **STUDIO** (più preciso, pensato per chi h
 | Modello | Scelta | Cosa fa in parole semplici |
 | --- | --- | --- |
 | **Whisper large-v3-turbo** | Predefinito | Riconosce le parole cantate sulla traccia vocale e registra **quando inizia e finisce** ogni parola. Usa accelerazione GPU su **NVIDIA (CUDA)**, **AMD (ROCm)** e **Apple Silicon (MLX)** quando disponibile, altrimenti gira sulla **CPU**. |
-| **Qwen3-ASR** | Opzionale | Motore alternativo multilingua per la trascrizione del cantato (`1.7B` in STUDIO, `0.6B` in PORTABLE). Può sfruttare schede video **AMD (ROCm)**, **NVIDIA (CUDA)** o chip **Apple (MPS)**. Con il modulo opzionale **Qwen3-ForcedAligner 0.6B** affina ulteriormente il momento esatto di ogni parola. |
+| **Qwen3-ASR** | Opzionale | Motore alternativo multilingua per la trascrizione del cantato (`1.7B` in STUDIO, `0.6B` in PORTABLE e su CUDA sotto 6 GiB). Può sfruttare schede video **AMD (ROCm)**, **NVIDIA (CUDA)** o chip **Apple (MPS)**. Con il modulo opzionale **Qwen3-ForcedAligner 0.6B** affina ulteriormente il momento esatto di ogni parola. |
 
 > Per attivare Qwen3-ASR apri **Impostazioni → Impostazioni avanzate → Trascrizione**. Disattivando l'opzione torni a Whisper. I dettagli sull'accelerazione GPU di Whisper sono in [docs/whisper-gpu.md](docs/whisper-gpu.md).
 
@@ -196,6 +198,8 @@ Ogni fase di GhePensAI ha un profilo **STUDIO** (più preciso, pensato per chi h
 
 ### Trascrizione del basso
 
+La TAB supporta bassi a quattro corde fino al **24° tasto**. Studio propone Standard (Mi1–Sol4), Drop D (Re1–Sol4) o Mi♭ (Mi♭1–Sol♭4) in base alle note rilevate. Se il brano non scende sotto Mi1, propone Standard. Puoi cambiare accordatura prima di esportare.
+
 | Strumento | Tipo | Cosa fa in parole semplici |
 | --- | --- | --- |
 | **pYIN** | Algoritmo DSP | **Non è una rete neurale pesante**, ma un algoritmo matematico di elaborazione del segnale che gira direttamente sul **processore (CPU)** per rilevare l'altezza esatta delle note nella traccia di basso isolata. |
@@ -205,18 +209,35 @@ Ogni fase di GhePensAI ha un profilo **STUDIO** (più preciso, pensato per chi h
 
 ## Quale profilo scegliere e requisiti di sistema
 
-Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **STUDIO** se trova una GPU AMD ROCm o NVIDIA CUDA con almeno **7,5 GB di VRAM** oppure un Mac **Apple Silicon (MPS)**. Altrimenti usa **PORTABLE**. Puoi cambiare profilo anche manualmente nelle impostazioni oppure con la variabile d'ambiente `GHEPENSAI_TIER=studio` / `GHEPENSAI_TIER=portable`.
+Se non sai cosa scegliere, lascia la modalità **Auto**: GhePensAI seleziona **STUDIO** se trova una GPU AMD ROCm o NVIDIA CUDA con almeno **7,5 GiB di VRAM** oppure un Mac **Apple Silicon (MPS)**. Altrimenti usa **PORTABLE**. Puoi cambiare profilo anche manualmente nelle impostazioni oppure con la variabile d'ambiente `GHEPENSAI_TIER=studio` / `GHEPENSAI_TIER=portable`.
+
+### Requisiti minimi per STUDIO
+
+Su **RTX 3050 Laptop da 4 GB** seleziona **STUDIO** manualmente. Nella prova su Zorin con Ryzen 7 5700U e 16 GB di RAM il Canzoniere ha impiegato circa **250 secondi (4 min 10 s)**. I tre RoFormer hanno funzionato uno alla volta con 3,68 GiB utilizzabili, precisione mista e batch da 1. Il tempo del Canzoniere comprende anche le fasi successive alla separazione.
+
+| Componente | Minimo o riferimento indicativo |
+| --- | --- |
+| RAM | 16 GB |
+| CPU portatile | Ryzen 7 5700U (8 core, 16 thread) oppure Core i5-1240P, i5-12500H o i7-1165G7 |
+| CPU desktop | Ryzen 5 5600/5600X, Ryzen 7 3700X/5700X, Core i5-12400/12400F, i5-11400 o i7-10700 |
+| NVIDIA CUDA | 4 GB, verificati sulla RTX 3050 Laptop. Su desktop GTX 1650/1650 SUPER da 4 GB indicative, RTX 3050 da 6 o 8 GB oppure RTX 3060 da 12 GB. Consigliati almeno 8 GB per Qwen3-ASR 1.7B e altre app aperte. |
+| AMD ROCm | 8 GB su scheda supportata. Su Linux RX 7600 o RX 7800 XT. Il setup esclude RX 6600 e RX 6500 XT. Su Windows verifica i [modelli supportati](docs/windows-gpu.md). |
+| Apple | Apple Silicon con MPS e memoria unificata |
+
+Con Intel Arc o grafica integrata Intel i RoFormer usano la CPU. Studio non include XPU su Linux e DirectML su Windows non accelera questi modelli. Le alternative hardware sono indicative, salvo le configurazioni indicate come provate.
+
+### Configurazioni di riferimento e tempi su desktop
 
 | | 🟢 Minimi — Modalità PORTABLE | 🟡 Consigliati — Modalità STUDIO |
 | --- | --- | --- |
 | Sistema operativo testato | Zorin OS 18.2 x64 e Windows 11 x64 | Zorin OS 18.2 x64 e Windows 11 x64 |
 | Processore di riferimento | AMD Ryzen 5 7600, 6 core e 12 thread | AMD Ryzen 5 7600, 6 core e 12 thread |
 | Alternativa Intel (indicativa) | [Core i5-12400](https://www.intel.com/content/www/us/en/products/sku/134586/intel-core-i512400-processor-18m-cache-up-to-4-40-ghz/specifications.html) | [Core i5-13400](https://www.intel.com/content/www/us/en/products/sku/230495/intel-core-i513400-processor-20m-cache-up-to-4-60-ghz/specifications.html) |
-| RAM di sistema | 16 GB | 32 GB |
+| RAM di sistema | 16 GB | 16 GB (32 GB consigliati) |
 | Scheda video | Nessuna GPU dedicata richiesta | AMD Radeon RX 7800 XT |
 | Alternativa NVIDIA (indicativa) | Facoltativa, es. [GeForce RTX 3050](https://www.nvidia.com/en-us/geforce/graphics-cards/30-series/rtx-3050/) da 6 GB | [GeForce RTX 4060 Ti](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4060-4060ti/) da 8 o 16 GB con CUDA |
 | [Apple Silicon](https://support.apple.com/en-us/111837) (indicativo) | M2, GPU integrata, 16 GB di memoria unificata | M2 Pro, GPU integrata con MPS, 32 GB di memoria unificata |
-| Memoria video dedicata (AMD/NVIDIA) | Nessuna VRAM dedicata richiesta | 8 GB VRAM (16 GB consigliati) |
+| Memoria video dedicata (AMD/NVIDIA) | Nessuna VRAM dedicata richiesta | CUDA 4 GB (8 GB consigliati), ROCm 8 GB |
 | Solo modelli principali con Whisper (circa) | 1,85 GB | 3,43 GB |
 | Sala Prove Mini-Mixer | Circa 2 min 45 s | Circa 1 min 12 s |
 | Canzoniere AI | Circa 4 min | Circa 2 min 17 s |
@@ -229,7 +250,7 @@ L’ingombro dipende soprattutto dalle librerie della GPU e dai modelli scaricat
 
 > **Qualità di PORTABLE.** Senza GPU dedicata puoi usare HTDemucs 6s e Kim_Vocal_2.onnx. Rispetto a BS-RoFormer SW e Mel-Band RoFormer di STUDIO, nelle tracce isolate restano più suoni degli altri strumenti. Questi rientri si sentono nelle basi Minus-One e possono ridurre la precisione di testo e accordi nel Canzoniere e soprattutto delle note di basso in Spartiti & Tab. Se la GPU ha memoria sufficiente, scegli **STUDIO**.
 
-> Le alternative Intel, NVIDIA e Apple sono esempi non testati. I tempi si riferiscono a una prova su Linux con configurazione AMD sul brano *Borgo della Musica* (5 min 47 s), con modelli già scaricati.
+> Le alternative Intel, NVIDIA e Apple della tabella desktop sono indicative. I tempi si riferiscono a una prova su Linux con configurazione AMD sul brano *Borgo della Musica* (5 min 47 s), con modelli già scaricati.
 >
 > **Riutilizzando la traccia di basso già creata dal Mixer**, i tempi scendono: Mixer + Canzoniere richiedono circa **3 min 30 s in STUDIO** e **6 min 45 s in PORTABLE**; aggiungendo anche lo spartito del basso si arriva a circa **3 min 45 s** (STUDIO) e **8 min 15 s** (PORTABLE).
 >
@@ -239,33 +260,106 @@ L’ingombro dipende soprattutto dalle librerie della GPU e dai modelli scaricat
 
 ## Come installarlo e avviarlo
 
-### Installazione guidata
+Scegli il tuo sistema e segui solo la sua sezione. **INSTALLA** prepara il programma una volta sola. **AVVIA** lo apre ogni volta che vuoi usarlo. L’interfaccia è già pronta. Su Windows e Linux il programma di installazione sceglie le librerie per la scheda video e verifica se funzionano.
 
-Usa i programmi **INSTALLA** e **AVVIA** anche se hai già scaricato il progetto con Git. Su Windows e Linux selezionano le librerie per la GPU e avviano l’ambiente verificato. L’interfaccia è inclusa. Serve Internet per installare il programma e scaricare i modelli.
+Prima di iniziare, aggiorna il driver della scheda video, collegati a Internet e controlla lo [spazio libero](#quale-profilo-scegliere-e-requisiti-di-sistema). Il download può occupare diversi GB. I comandi creano la cartella `GhePensAI` nella tua cartella personale. Se hai già Studio, vai agli [aggiornamenti](#aggiornamenti-e-pulizia-del-disco).
 
-**1. Prepara il computer.** Aggiorna i driver della GPU, poi installa Git, Python e FFmpeg.
+### Windows 10 e 11 x64
 
-- **Zorin / Ubuntu** — apri il Terminale ed esegui `sudo apt update && sudo apt install git python3 python3-venv python3-dev build-essential ffmpeg`. Se hai una GeForce, esegui `nvidia-smi`. Se non compare la scheda, seleziona il driver NVIDIA in **Driver aggiuntivi**, riavvia e riprova.
-- **Windows x64** — installa [Python 3.12 x64](https://www.python.org/downloads/windows/) includendo il launcher `py`. Nel Prompt dei comandi esegui `winget install --id Git.Git -e` e poi `winget install --id Gyan.FFmpeg -e`. Riapri il Prompt e verifica con `py -3.12 -V`, `git --version` e `ffmpeg -version`.
-- **macOS** — con [Homebrew](https://brew.sh/) esegui `brew install git python@3.12 ffmpeg`. Se `python3 --version` è fuori dall’intervallo 3.10–3.13, usa `python3.12` per scaricare il progetto.
+1. Apri **Start**, scrivi **Prompt dei comandi** e aprilo. Esegui una riga alla volta e attendi che ogni installazione finisca.
 
-**2. Scarica e installa.** Per una nuova installazione, salva [SCARICA.py](https://raw.githubusercontent.com/DDR-web/GhePensAI/main/SCARICA.py) e apri il terminale nella cartella dove lo hai salvato. Esegui il comando di download, poi entra nella nuova cartella con `cd GhePensAI` prima di installare e avviare. Lo script crea una nuova cartella `GhePensAI` senza sovrascrivere quelle esistenti. Se hai già Studio, usa l’aggiornamento integrato.
+```bat
+winget install --id Python.Python.3.12 -e
+winget install --id Git.Git -e
+winget install --id Gyan.FFmpeg -e
+```
 
-| Sistema | Download iniziale | Installazione nella cartella GhePensAI | Avvio |
-| --- | --- | --- | --- |
-| Zorin e Linux x86-64 | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
-| Windows x64 | `py -3.12 SCARICA.py` | `INSTALLA.bat` | `AVVIA.bat` |
-| macOS | `python3 SCARICA.py` | `./INSTALLA.sh` | `./AVVIA.sh` |
+2. **Chiudi e riapri il Prompt** per rendere disponibili i nuovi programmi. Esegui queste righe nell’ordine indicato. Se una riga dà errore, fermati e consulta [Se qualcosa non funziona](#se-qualcosa-non-funziona).
 
-Su Windows puoi fare doppio clic sui file `.bat`. In PowerShell usa `.\INSTALLA.bat` e `.\AVVIA.bat`. Se su Linux o macOS manca il permesso di esecuzione, usa `bash INSTALLA.sh` e `bash AVVIA.sh`.
+```bat
+cd /d "%USERPROFILE%"
+curl.exe -fL https://raw.githubusercontent.com/DDR-web/GhePensAI/main/SCARICA.py -o SCARICA.py
+py -3.12 SCARICA.py
+cd GhePensAI
+INSTALLA.bat
+```
 
-**3. Aspetta la conferma di installazione.** Dopo `Installing collected packages`, pip mostra nel terminale una barra con il numero di pacchetti e il nome di quello corrente quando ne installa più di uno. Un singolo pacchetto come PyTorch può richiedere diversi minuti. Attendi la verifica finale prima di avviare.
+3. Quando leggi **Installazione completata**, premi un tasto. Apri Esplora file, scrivi `%USERPROFILE%\GhePensAI` nella barra degli indirizzi e premi Invio. Fai doppio clic su **AVVIA.bat**. Per averlo sul desktop, crea un collegamento e lascia il file originale nella cartella.
 
-**4. Controlla la GPU.** Avvia con **AVVIA** e lascia aperto il terminale. Se il browser non si apre visita [Studio](http://127.0.0.1:8420). Controlla la scheda e il profilo nel terminale. Con una GeForce da meno di 7,5 GiB puoi vedere **CUDA** e **PORTABLE** insieme. La GPU è attiva. Se invece vedi solo **CPU** con una GPU dedicata, verifica i driver e ripeti **INSTALLA** dopo la diagnosi indicata sotto.
+### Zorin OS e Ubuntu x86-64
 
-Lo script usa Git con download parziale. Include il programma, l’interfaccia compilata, le licenze e i launcher del proprio sistema. Esclude video dimostrativi, test, sorgenti del frontend, cronologia precedente e moduli specifici delle altre piattaforme. Il server Git deve supportare il filtro dei file. Il clone completo resta disponibile per chi sviluppa.
+Apri il **Terminale** con **Ctrl+Alt+T**. Copia il primo blocco e inserisci la password se richiesta. Mentre la scrivi il terminale può restare vuoto.
 
-Su Linux e macOS lo script di installazione cerca Python 3.10–3.13 con venv. Su Linux e Windows puoi vedere il piano senza installare nulla con `./INSTALLA.sh --diagnosi` o `INSTALLA.bat --diagnosi`. Con `--cpu` eviti i tentativi GPU. Se una GPU fallisce la verifica, il setup automatico può scaricare un altro backend. Su macOS pip usa le librerie native e include MLX solo su Apple Silicon. I pesi dei modelli si scaricano in base alle funzioni usate.
+```bash
+sudo apt update && sudo apt install -y curl git python3 python3-venv python3-dev build-essential ffmpeg
+```
+
+Se hai una GeForce, esegui `nvidia-smi`. Se la scheda non compare, scegli il driver NVIDIA in **Driver aggiuntivi**, riavvia e riprova. Per AMD consulta la [guida Linux](docs/linux-gpu.md).
+
+Ora scarica, installa e avvia Studio con il tuo utente normale.
+
+```bash
+cd "$HOME" &&
+curl -fL https://raw.githubusercontent.com/DDR-web/GhePensAI/main/SCARICA.py -o SCARICA.py &&
+python3 SCARICA.py &&
+cd GhePensAI &&
+bash INSTALLA.sh && bash AVVIA.sh
+```
+
+### macOS
+
+Apri **Terminale** da Applicazioni → Utility. Se manca il comando `brew`, installa prima [Homebrew](https://brew.sh/) e segui le istruzioni finali per attivarlo. Poi esegui il blocco seguente. Su Apple Silicon il programma include Whisper per MLX.
+
+```bash
+brew install git python@3.12 ffmpeg &&
+cd "$HOME" &&
+curl -fL https://raw.githubusercontent.com/DDR-web/GhePensAI/main/SCARICA.py -o SCARICA.py &&
+python3.12 SCARICA.py &&
+cd GhePensAI &&
+bash INSTALLA.sh && bash AVVIA.sh
+```
+
+### Come riaprire Studio
+
+| Sistema | Ogni volta che vuoi usare Studio |
+| --- | --- |
+| Windows | Doppio clic su **AVVIA.bat** nella cartella GhePensAI |
+| Linux e macOS | Apri il Terminale ed esegui `bash "$HOME/GhePensAI/AVVIA.sh"` |
+
+**Lascia aperto il terminale** mentre lavori. Studio apre una finestra o una scheda del browser. Se non appare, copia nel browser l’indirizzo indicato accanto a **Studio URL**, di solito [http://127.0.0.1:8420](http://127.0.0.1:8420). Per arrestare il programma, salva il lavoro e premi **Ctrl+C** nel terminale.
+
+### Primo brano e scelta della scheda video
+
+1. Apri **Canzoniere AI** per testo e accordi, **Sala Prove Mini-Mixer** per separare gli strumenti oppure **Spartiti & Tab** per il basso. Scegli un file audio breve per la prima prova.
+2. Avvia l’analisi e attendi il download dei modelli richiesti. Le volte successive Studio riusa i modelli salvati. Per prepararli prima di lavorare senza Internet, apri **Modelli AI**.
+3. Per iniziare lascia **Automatico**. Con una **RTX 3050 da 4 GB** è normale leggere **CUDA** e **PORTABLE** insieme. Per usare i modelli STUDIO, apri **Impostazioni**, attiva **Impostazioni avanzate** e scegli le voci qui sotto. La scelta vale dalla prossima analisi.
+
+| Menu | Modello STUDIO |
+| --- | --- |
+| Mixer · 6 tracce | BS-RoFormer SW |
+| Canzoniere · voce | Mel-Band RoFormer |
+| Spartiti · basso | BS-RoFormer SW |
+| Trascrizione | Lascia Whisper large-v3-turbo per la prima prova |
+
+### Se qualcosa non funziona
+
+- **Il download si ferma su “Installing collected packages”.** L’installazione di PyTorch può richiedere diversi minuti. Attendi il messaggio finale. Se il programma segnala un errore, controlla spazio e connessione e rilancia **INSTALLA** dalla cartella GhePensAI.
+- **Windows non trova un comando.** Riapri il Prompt e prova `py -3.12 -V`, `git --version` e `ffmpeg -version`. Se manca `winget`, puoi installare [Python 3.12 x64](https://www.python.org/downloads/windows/) con il launcher `py`, [Git](https://git-scm.com/download/win) e [FFmpeg](https://ffmpeg.org/download.html) aggiungendo la cartella `bin` di FFmpeg al PATH.
+- **La cartella esiste già.** Se il download è riuscito, apri la cartella e riparti da **INSTALLA**. Se hai già installato il programma, usa **AVVIA**. Conserva la cartella con i tuoi progetti.
+- **Vedi CPU anche con una GPU dedicata.** Dalla cartella GhePensAI esegui `bash INSTALLA.sh --diagnosi` su Linux o `INSTALLA.bat --diagnosi` nel Prompt di Windows. Controlla i [driver Linux](docs/linux-gpu.md) o i [driver Windows](docs/windows-gpu.md), poi ripeti l’installazione. Se preferisci usare la CPU, sostituisci `--diagnosi` con `--cpu`.
+- **Whisper usa la CPU su una vecchia installazione CUDA 13.** Segui la [guida Whisper](docs/whisper-gpu.md). L’installazione guidata Linux per NVIDIA configura già CUDA 12 e verifica cuBLAS.
+
+Se hai già scaricato il progetto con Git, puoi usare direttamente **INSTALLA** e **AVVIA** nella cartella del progetto. [SCARICA.py](https://github.com/DDR-web/GhePensAI/blob/main/SCARICA.py) usa Git per scaricare solo i file necessari al tuo sistema, inclusa l’interfaccia compilata.
+
+### Aggiornamenti e pulizia del disco
+
+Con **Aggiorna Studio** il server si riavvia sulla stessa porta. Tieni aperto il terminale. La pagina si ricarica quando la nuova versione è pronta. Se la finestra non torna, Studio prova a riaprirla automaticamente.
+
+In **Strumenti → Cache e progetti** puoi cercare un brano, filtrare per categoria e vedere dimensioni e data di ultima modifica. Le voci più vecchie compaiono per prime in ciascuna categoria. Scegli cosa rimuovere e premi **Rivedi selezione**. Controlla i progetti coinvolti e conferma solo dopo aver salvato le modifiche aperte.
+
+- **Temporanei** comprende conversioni audio rigenerabili senza collegamenti ai progetti salvati.
+- **Tracce** permette di rimuovere singoli strumenti. Se elimini il basso, per riutilizzarlo dal Mixer dovrai separare di nuovo il brano originale.
+- Eliminare un **progetto** rimuove le modifiche salvate e le sue copie private. Le tracce separate si selezionano a parte. Modelli AI, esportazioni e originali esterni restano sul disco.
 
 ### Installazione manuale e sviluppo
 

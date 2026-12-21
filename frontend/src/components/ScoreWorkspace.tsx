@@ -386,6 +386,9 @@ function BassTab({
   jump: (seconds: number, play?: boolean) => void;
 }) {
   const [tuning, setTuning] = useState(score.tuning ?? 'standard');
+  useEffect(() => {
+    setTuning(score.tuning ?? 'standard');
+  }, [score.score_id, score.tuning]);
   const tab = score.tabs[tuning];
   const missing = useMemo(() => tab.positions.filter((p) => !p).length, [tab]);
   const size = 12;
@@ -399,7 +402,7 @@ function BassTab({
     >
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <h4 className="font-bold">
-          TAB · 4 corde · 20 tasti <Info topic="tab" />
+          TAB · 4 corde · 24 tasti <Info topic="tab" />
         </h4>
         <select
           aria-label="Accordatura basso"

@@ -6,19 +6,19 @@ import guitarpro
 from guitarpro import models as gp
 
 from .musicxml import figures
-from .tablature import fingering
+from .tablature import DEFAULT_FRETS, fingering
 
 
 def gp5(score, tuning) -> bytes:
     rhythm = score["rhythm"]
-    positions = fingering(score["notes"], tuning)
+    positions = fingering(score["notes"], tuning, frets=DEFAULT_FRETS)
     # GP5 usa stringhe Windows con lunghezza limitata a un byte.
     title = score["title"].replace("⧸", "/").encode("cp1252", "replace")[:255].decode("cp1252")
     song = gp.Song(title=title, tempo=round(rhythm["bpm"]))
     track = song.tracks[0]
     track.name = "Basso - " + tuning.name.replace("♭", "b")
     track.channel.instrument = 33  # General MIDI, Electric Bass (finger), base zero
-    track.fretCount = 20
+    track.fretCount = DEFAULT_FRETS
     track.strings = [gp.GuitarString(i, pitch) for i, pitch in enumerate(tuning.pitches, 1)]
     unit = gp.Duration.quarterTime // rhythm["ppq"]
     start = gp.Duration.quarterTime

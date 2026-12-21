@@ -554,7 +554,7 @@ export const MixerConsole: React.FC<MixerConsoleProps> = ({
 
   const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Eliminare questa sessione del Mixer?')) return;
+    if (!confirm('Eliminare questa sessione del Mixer? Perderai regolazioni, effetti e copie audio private. Le tracce separate restano in Cache e progetti.')) return;
     await api.deleteMixerSession(sessionId);
     const updated = await refreshSessions();
     if (activeSession?.session_id === sessionId) {

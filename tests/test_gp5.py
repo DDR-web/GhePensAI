@@ -30,7 +30,7 @@ def test_gp5_roundtrip(tuning, meter):
     assert song.tempo == 120
     assert song.title == "Città ?"
     track, = song.tracks
-    assert track.channel.instrument == 33 and track.fretCount == 20
+    assert track.channel.instrument == 33 and track.fretCount == 24
     assert tuple(s.value for s in track.strings) == tuning.pitches
     for measure in track.measures:
         assert measure.header.timeSignature.numerator == meter

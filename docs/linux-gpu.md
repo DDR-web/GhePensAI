@@ -35,6 +35,10 @@ Le GPU candidate vengono provate in ordine di memoria video. Se nessuna supera i
 
 Su portatile con Radeon integrata e GeForce dedicata verifica che `nvidia-smi` elenchi la GeForce. Se manca, controlla il driver NVIDIA in **Driver aggiuntivi** e ripeti la diagnosi dopo il riavvio. Con meno di 7,5 GiB la modalità automatica resta PORTABLE anche con CUDA funzionante.
 
+Con 16 GB di RAM e una NVIDIA da 4 GB puoi selezionare STUDIO dalle impostazioni o avviare `GHEPENSAI_TIER=studio ./AVVIA.sh`. Tra 3,5 e 7,5 GiB utilizzabili i RoFormer usano CUDA con autocast. Se prima del caricamento rimangono meno di 1,6 GiB per il modello a sei tracce o 2,3 GiB per voce e de-reverb, Studio usa la CPU. In caso di memoria CUDA esaurita riprova una sola volta su CPU. Per disattivare questa modalità sulle schede piccole usa `GHEPENSAI_STUDIO_FORCE_CPU=1 ./AVVIA.sh` oppure `GHEPENSAI_EXPERIMENTAL_ROFORMER_CUDA=0 ./AVVIA.sh`.
+
+Per Qwen3-ASR sotto 6 GiB e Whisper con CUDA 13 consulta la [guida alla trascrizione](whisper-gpu.md).
+
 Il setup esegue `pip check`, verifica il dispositivo scelto, il calcolo FP16 e la FFT complessa. Per Whisper controlla separatamente CTranslate2. Se Whisper usa la CPU, le altre fasi compatibili possono comunque usare la GPU. I modelli AI vengono scaricati al primo utilizzo o dal gestore modelli.
 
 ## Installazioni esistenti

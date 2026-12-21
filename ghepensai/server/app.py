@@ -68,6 +68,7 @@ from ghepensai.server.jobs import PipelineJobManager
 from ghepensai.server.montage import register_montage
 from ghepensai.server.preferences import register_preferences
 from ghepensai.server.scores import register_scores
+from ghepensai.server.storage import register_storage
 from ghepensai.server.store import MixerStore, ProjectStore
 from ghepensai.transcriber.lyrics_fetcher import LyricsFetcher
 from ghepensai.transcriber.qwen_asr_adapter import realign_transcript_with_custom_lyrics
@@ -388,9 +389,12 @@ def create_app(
         redoc_url=None,
     )
 
+    app.state.window_loaded = threading.Event()
+    instance_id = uuid.uuid4().hex
     settings_root = config.PROJECT_ROOT if _store.projects_dir == config.PROJECTS_DIR else _store.projects_dir
     register_preferences(app, settings_root / "settings" / "preferences.json")
     register_scores(app, _job_manager)
+    register_storage(app, _job_manager, _store, _mixer_store)
     register_montage(app, _job_manager, _store.projects_dir / "_edits")
 
     app.add_middleware(
@@ -422,6 +426,7 @@ def create_app(
     def get_system_info() -> dict:
         hw = HardwareBackendManager.detect_profile()
         return {
+            "instance_id": instance_id,
             "app_name": config.APP_NAME,
             "version": config.VERSION,
             "accelerator": hw.accelerator.value,
@@ -491,7 +496,7 @@ def create_app(
                 detail="Impossibile aggiornare mentre un'elaborazione è in corso. Annullala o attendi il completamento.",
             )
         try:
-            result = apply_update()
+            result = {**apply_update(), "previous_instance": instance_id}
         except RuntimeError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1182,6 +1187,7 @@ def create_app(
 
         @app.get("/", include_in_schema=False)
         def serve_spa_root():
+            app.state.window_loaded.set()
             return FileResponse(str(frontend_dist / "index.html"), headers=_no_cache_headers)
 
         @app.get("/{full_path:path}", include_in_schema=False)

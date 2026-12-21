@@ -2,6 +2,12 @@
 
 Whisper è il motore predefinito sia in STUDIO sia in PORTABLE. Per provare Qwen3-ASR, apri **Impostazioni → Impostazioni avanzate → Trascrizione**. Disattivando le impostazioni avanzate torni a Whisper. I pesi di Qwen e dell'allineatore sono facoltativi.
 
+## NVIDIA su Linux
+
+Il setup installa PyTorch CUDA 12.8 o 12.6 in base al driver. Se usi già PyTorch CUDA 13 e Studio segnala che manca `libcublas.so.12`, chiudi Studio e installa la libreria richiesta da CTranslate2 nello stesso ambiente Python. Per l'ambiente locale nella cartella del progetto esegui `.venv/bin/python -m pip install nvidia-cublas-cu12`. Mantieni la versione di PyTorch installata. Riavvia Studio e verifica il dispositivo Whisper con `.venv/bin/python -m ghepensai check`. Se la libreria resta indisponibile Whisper usa CPU int8.
+
+Sulle NVIDIA con meno di 6 GiB utilizzabili, il piano di download e la trascrizione usano Qwen3-ASR 0.6B anche se selezioni 1.7B, per lasciare memoria all'allineatore.
+
 ## AMD su Linux e Windows x86-64
 
 Installa PyTorch e torchaudio per ROCm compatibili con il sistema e la GPU, poi installa GhePensAI come descritto nella guida di avvio. DirectML e la versione CPU di PyTorch non abilitano ROCm.

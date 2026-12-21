@@ -382,7 +382,7 @@ def schedule_self_restart(
 ) -> None:
     """
     Riavvia in modo pulito il processo corrente di GhePensAI Studio sulla stessa
-    porta (con `--no-open` così il browser già aperto si ricarica senza duplicare finestre).
+    porta. La CLI riapre la finestra se il browser non torna da solo.
     """
     host = os.getenv("GHEPENSAI_ACTUAL_HOST", config.STUDIO_HOST)
     port = os.getenv("GHEPENSAI_ACTUAL_PORT", str(config.STUDIO_PORT))
@@ -393,7 +393,7 @@ def schedule_self_restart(
         "-m",
         "ghepensai",
         "studio",
-        "--no-open",
+        *(["--no-open"] if os.getenv("GHEPENSAI_NO_OPEN") == "1" else []),
         "--host",
         str(host),
         "--port",
@@ -410,17 +410,17 @@ def schedule_self_restart(
             except Exception:
                 pass
         HardwareBackendManager.clear_memory()
-        if os.name == "nt":
+        os.environ["GHEPENSAI_RESTART"] = "1"
+        if sys.platform == "win32":
             helper_code = (
                 "import subprocess, sys, time; "
                 "time.sleep(1.2); "
-                "subprocess.Popen(sys.argv[1:])"
+                "sys.exit(subprocess.call(sys.argv[1:]))"
             )
             subprocess.Popen(
                 [sys.executable, "-c", helper_code, *restart_argv],
                 cwd=str(config.PROJECT_ROOT),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
             os._exit(0)
         else:

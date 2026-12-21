@@ -394,6 +394,13 @@ class Qwen3ASRAdapter:
         )
         self.aligner_model_name = aligner_model_name
         self.device = device or HardwareBackendManager.get_device_for_task("qwen_asr")
+        if (
+            self.device.startswith("cuda")
+            and self.asr_model_name == config.QWEN_ASR_STUDIO_MODEL
+            and HardwareBackendManager.qwen_requires_small_model()
+        ):
+            self.asr_model_name = config.QWEN_ASR_PORTABLE_MODEL
+            logger.warning("CUDA con meno di 6 GiB di VRAM, uso %s.", self.asr_model_name)
         self._asr_model = None
         self._aligner_model = None
 

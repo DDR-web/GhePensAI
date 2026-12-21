@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import soundfile as sf
+import torch
 
 from ghepensai import config
 from ghepensai.hardware import (
@@ -33,6 +35,82 @@ from ghepensai.separator.audio_io import AudioInfo
 from ghepensai.utils import ensure_ffmpeg_in_path
 
 logger = logging.getLogger(__name__)
+
+STUDIO_CUDA_MIN_VRAM_GB = 3.5
+STUDIO_FORCE_CPU_ENV = "GHEPENSAI_STUDIO_FORCE_CPU"
+EXPERIMENTAL_ROFORMER_CUDA_ENV = "GHEPENSAI_EXPERIMENTAL_ROFORMER_CUDA"
+
+_TRUTHY = ("1", "true", "yes", "on")
+_FALSY = ("0", "false", "no", "off")
+
+
+def _studio_cuda_allowed(hw) -> bool:
+    """
+    Consente CUDA con autocast + fallback OOM su GPU NVIDIA >= 3.5 GiB (es. RTX 3050 4 GB)
+    per tutti i modelli STUDIO RoFormer (6-stem, 2-stem, De-Reverb).
+    Reversibile con `GHEPENSAI_STUDIO_FORCE_CPU=1` oppure `GHEPENSAI_EXPERIMENTAL_ROFORMER_CUDA=0`.
+    """
+    if hw.accelerator != AcceleratorType.CUDA or hw.vram_gb >= 7.5:
+        return False
+    if os.getenv(STUDIO_FORCE_CPU_ENV, "0").strip().lower() in _TRUTHY:
+        return False
+    exp_raw = os.getenv(EXPERIMENTAL_ROFORMER_CUDA_ENV, "").strip().lower()
+    if exp_raw in _FALSY:
+        return False
+    return hw.vram_gb >= STUDIO_CUDA_MIN_VRAM_GB
+
+
+def _is_cuda_oom(exc: BaseException | None) -> bool:
+    """Riconosce errori CUDA Out-Of-Memory senza mascherare altri errori."""
+    oom_types = tuple(
+        t
+        for t in (
+            getattr(torch, "OutOfMemoryError", None),
+            getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None),
+        )
+        if isinstance(t, type)
+    )
+    if oom_types and isinstance(exc, oom_types):
+        return True
+    if isinstance(exc, RuntimeError):
+        msg = str(exc).lower()
+        return "out of memory" in msg and ("cuda" in msg or "cublas" in msg or "cudnn" in msg)
+    return False
+
+
+def _cuda_vram_snapshot() -> tuple[Optional[float], Optional[float]]:
+    """Restituisce (free_gib, total_gib) dalla GPU CUDA attiva, se disponibile."""
+    try:
+        if torch.cuda.is_available():
+            free_b, total_b = torch.cuda.mem_get_info()
+            return free_b / (1024 ** 3), total_b / (1024 ** 3)
+    except Exception:
+        pass
+    return None, None
+
+
+def _model_param_device(sep) -> str:
+    """Legge il device reale dei parametri PyTorch caricati (non il provider ONNX)."""
+    model_inst = getattr(sep, "model_instance", None)
+    model_run = getattr(model_inst, "model_run", None)
+    if model_run is not None and hasattr(model_run, "parameters"):
+        try:
+            first_param = next(model_run.parameters(), None)
+            if first_param is not None:
+                return str(first_param.device)
+        except Exception:
+            pass
+    return str(getattr(sep, "torch_device", "unknown"))
+
+
+def _cleanup_new_files(directory: Path, before: set[Path]) -> None:
+    """Rimuove eventuali file parziali creati in `directory` da un tentativo fallito."""
+    try:
+        for path in list(directory.iterdir()):
+            if path not in before and path.is_file():
+                path.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 class SmartAudioSeparator:
@@ -197,30 +275,14 @@ class SmartAudioSeparator:
 
         if resolved_tier == PerformanceTier.STUDIO:
             try:
-                from ghepensai.download_progress import separator_class
-                ensure_ffmpeg_in_path()
-                Separator = separator_class()
-
-                hw = HardwareBackendManager.detect_profile()
                 info = sf.info(str(src))
-                sep = Separator(
-                    log_level=logging.WARNING,
-                    model_file_dir=str(self.models_dir),
-                    output_dir=str(out_root),
-                    output_format="WAV",
+                out_files = self._run_studio_separator(
+                    input_wav=src,
+                    model_filename=config.ROFORMER_DEREVERB,
+                    output_dir=out_root,
                     sample_rate=info.samplerate,
-                    use_soundfile=True,
-                    use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
-                    use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
-                    mdxc_params=self._build_mdxc_params(hw),
+                    task_label="De-Reverb RoFormer",
                 )
-                try:
-                    self._studio_device(sep, hw)
-                    sep.load_model(model_filename=config.ROFORMER_DEREVERB)
-                    out_files = sep.separate(str(src))
-                finally:
-                    del sep
-                    HardwareBackendManager.clear_memory()
 
                 dry_candidate: Optional[Path] = None
                 extras: list[Path] = []
@@ -270,15 +332,42 @@ class SmartAudioSeparator:
         return out_wav, "pedalboard_dereverb"
 
     @staticmethod
-    def _studio_device(sep, hw) -> None:
-        """Mantieni i pesi STUDIO su PC con GPU piccola senza cambiare il device globale."""
+    def _studio_device(sep, hw, *, allow_low_vram_cuda: bool = True) -> bool:
+        """
+        Configura il device STUDIO per GPU con memoria limitata senza cambiare il device globale.
+        - NVIDIA CUDA >= 3.5 GiB (es. RTX 3050 4 GB): usa CUDA con autocast e fallback OOM su CPU,
+          salvo override `GHEPENSAI_STUDIO_FORCE_CPU=1` o `GHEPENSAI_EXPERIMENTAL_ROFORMER_CUDA=0`.
+        - NVIDIA CUDA < 3.5 GiB, ROCm < 7.5 GiB o DirectML: mantiene il fallback su CPU.
+        Restituisce True quando è attiva la modalità CUDA < 7.5 GiB con guardia OOM.
+        """
+        if allow_low_vram_cuda and _studio_cuda_allowed(hw):
+            sep.use_autocast = bool(getattr(hw, "supports_fp16", True))
+            free_gib, total_gib = _cuda_vram_snapshot()
+            vram_detail = (
+                f"free={free_gib:.2f} GiB / total={total_gib:.2f} GiB"
+                if free_gib is not None and total_gib is not None
+                else f"vram={hw.vram_gb:.1f} GiB"
+            )
+            logger.warning(
+                "STUDIO RoFormer su CUDA (<7.5 GiB) con guardia OOM (%s, autocast=%s)",
+                vram_detail,
+                sep.use_autocast,
+            )
+            return True
+
         if hw.accelerator == AcceleratorType.DIRECTML or (
             hw.accelerator in (AcceleratorType.CUDA, AcceleratorType.ROCM) and hw.vram_gb < 7.5
         ):
             sep.torch_device = sep.torch_device_cpu
             sep.onnx_execution_provider = ["CPUExecutionProvider"]
             sep.use_autocast = False
-            logger.info("Separazione STUDIO su CPU per memoria o backend GPU limitato")
+            logger.info(
+                "Separazione STUDIO su CPU per memoria o backend GPU limitato "
+                "(backend=%s, VRAM=%.1f GiB)",
+                hw.accelerator.value,
+                hw.vram_gb,
+            )
+        return False
 
     @staticmethod
     def _build_mdxc_params(hw) -> dict:
@@ -320,41 +409,145 @@ class SmartAudioSeparator:
 
     # ── Esecuzione `audio-separator` ──────────────────────────────────────
 
+    def _run_studio_separator(
+        self,
+        *,
+        input_wav: Path,
+        model_filename: str,
+        output_dir: Path,
+        sample_rate: int,
+        task_label: str,
+    ) -> list[str]:
+        """
+        Esegue `audio-separator` per 2-stem, 6-stem o De-Reverb con logging completo
+        del device reale e singolo fallback sicuro su CPU in caso di CUDA OOM.
+        """
+        from ghepensai.download_progress import separator_class
+        ensure_ffmpeg_in_path()
+        Separator = separator_class()
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        hw = HardwareBackendManager.detect_profile()
+        mdxc_params = self._build_mdxc_params(hw)
+        is_studio_roformer = model_filename != config.MDX_PORTABLE_2STEM
+        low_vram_cuda_guarded = is_studio_roformer and _studio_cuda_allowed(hw)
+
+        def _run_once(*, force_cpu: bool) -> list[str]:
+            before_files = set(output_dir.iterdir())
+            sep = Separator(
+                log_level=logging.WARNING,
+                model_file_dir=str(self.models_dir),
+                output_dir=str(output_dir),
+                output_format="WAV",
+                output_single_stem=None,
+                sample_rate=sample_rate,
+                use_soundfile=True,
+                use_autocast=(
+                    False
+                    if force_cpu
+                    else (hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA))
+                ),
+                use_directml=(False if force_cpu else (hw.accelerator == AcceleratorType.DIRECTML)),
+                mdxc_params=mdxc_params,
+            )
+            t0 = time.perf_counter()
+            try:
+                if force_cpu:
+                    sep.torch_device = sep.torch_device_cpu
+                    sep.onnx_execution_provider = ["CPUExecutionProvider"]
+                    sep.use_autocast = False
+                elif is_studio_roformer:
+                    self._studio_device(sep, hw, allow_low_vram_cuda=True)
+                elif hw.accelerator == AcceleratorType.DIRECTML:
+                    sep.torch_device = sep.torch_device_dml = hw.torch_device
+
+                try:
+                    sep.load_model(model_filename=model_filename)
+                except SystemExit as exc:
+                    # MDXC converte RuntimeError in SystemExit durante il caricamento.
+                    if low_vram_cuda_guarded and not force_cpu and _is_cuda_oom(exc.__context__):
+                        raise exc.__context__ from None
+                    raise
+                actual_device = _model_param_device(sep)
+                free_gib, total_gib = _cuda_vram_snapshot()
+                vram_msg = (
+                    f"{hw.vram_gb:.1f} GiB (CUDA free={free_gib:.2f}/{total_gib:.2f} GiB)"
+                    if free_gib is not None and total_gib is not None
+                    else f"{hw.vram_gb:.1f} GiB"
+                )
+                logger.info(
+                    "%s pronto: model=%s device=%s autocast=%s vram=%s params=%s",
+                    task_label,
+                    model_filename,
+                    actual_device,
+                    getattr(sep, "use_autocast", False),
+                    vram_msg,
+                    mdxc_params,
+                )
+                out = sep.separate(str(input_wav))
+                elapsed = time.perf_counter() - t0
+                logger.info(
+                    "%s completato: model=%s device=%s elapsed=%.2fs",
+                    task_label,
+                    model_filename,
+                    actual_device,
+                    elapsed,
+                )
+                return out
+            except Exception:
+                _cleanup_new_files(output_dir, before_files)
+                raise
+            finally:
+                del sep
+                HardwareBackendManager.clear_memory()
+
+        if low_vram_cuda_guarded:
+            # MDXC può chiamare sys.exit se manca memoria durante load_model.
+            free, _ = _cuda_vram_snapshot()
+            minimum = 1.6 if model_filename == config.ROFORMER_STUDIO_6STEM else 2.3
+            if free is not None and free < minimum:
+                logger.warning(
+                    "%s su CPU, solo %.2f GiB di VRAM libera (richiesti %.1f GiB).",
+                    task_label, free, minimum,
+                )
+                return _run_once(force_cpu=True)
+        try:
+            return _run_once(force_cpu=False)
+        except Exception as exc:
+            if not (low_vram_cuda_guarded and _is_cuda_oom(exc)):
+                raise
+            free_gib, total_gib = _cuda_vram_snapshot()
+            vram_msg = (
+                f"free={free_gib:.2f}/{total_gib:.2f} GiB"
+                if free_gib is not None and total_gib is not None
+                else f"vram={hw.vram_gb:.1f} GiB"
+            )
+            logger.warning(
+                "CUDA OOM durante %s (model=%s, %s, params=%s): %s "
+                "— risorse liberate, eseguo un solo fallback sicuro su CPU.",
+                task_label,
+                model_filename,
+                vram_msg,
+                mdxc_params,
+                exc,
+            )
+        # Uscire dall'except libera i riferimenti ai tensori trattenuti dal traceback.
+        HardwareBackendManager.clear_memory()
+        return _run_once(force_cpu=True)
+
     def _run_audio_separator_2stem(
         self,
         audio_info: AudioInfo,
         model_filename: str,
         stem_dir: Path,
     ) -> tuple[Path, Path]:
-        from ghepensai.download_progress import separator_class
-        ensure_ffmpeg_in_path()
-        Separator = separator_class()
-
-        stem_dir.mkdir(parents=True, exist_ok=True)
-        hw = HardwareBackendManager.detect_profile()
-
-        sep = Separator(
-            log_level=logging.WARNING,
-            model_file_dir=str(self.models_dir),
-            output_dir=str(stem_dir),
-            output_format="WAV",
-            output_single_stem=None,
+        out_files = self._run_studio_separator(
+            input_wav=audio_info.wav_path,
+            model_filename=model_filename,
+            output_dir=stem_dir,
             sample_rate=audio_info.sample_rate,
-            use_soundfile=True,
-            use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
-            use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
-            mdxc_params=self._build_mdxc_params(hw),
+            task_label="RoFormer 2-stem" if model_filename != config.MDX_PORTABLE_2STEM else "MDX 2-stem",
         )
-        try:
-            if model_filename != config.MDX_PORTABLE_2STEM:
-                self._studio_device(sep, hw)
-            elif hw.accelerator == AcceleratorType.DIRECTML:
-                sep.torch_device = sep.torch_device_dml = hw.torch_device
-            sep.load_model(model_filename=model_filename)
-            out_files = sep.separate(str(audio_info.wav_path))
-        finally:
-            del sep
-            HardwareBackendManager.clear_memory()
 
         vocals_out = stem_dir / "vocals.wav"
         inst_out = stem_dir / "instrumental.wav"
@@ -387,35 +580,13 @@ class SmartAudioSeparator:
         model_filename: str,
         stem_dir: Path,
     ) -> None:
-        from ghepensai.download_progress import separator_class
-        ensure_ffmpeg_in_path()
-        Separator = separator_class()
-
-        stem_dir.mkdir(parents=True, exist_ok=True)
-        hw = HardwareBackendManager.detect_profile()
-
-        sep = Separator(
-            log_level=logging.WARNING,
-            model_file_dir=str(self.models_dir),
-            output_dir=str(stem_dir),
-            output_format="WAV",
-            output_single_stem=None,
+        out_files = self._run_studio_separator(
+            input_wav=audio_info.wav_path,
+            model_filename=model_filename,
+            output_dir=stem_dir,
             sample_rate=audio_info.sample_rate,
-            use_soundfile=True,
-            use_autocast=(hw.accelerator in (AcceleratorType.ROCM, AcceleratorType.CUDA)),
-            use_directml=(hw.accelerator == AcceleratorType.DIRECTML),
-            mdxc_params=self._build_mdxc_params(hw),
+            task_label="BS-RoFormer 6-stem",
         )
-        try:
-            if model_filename != config.MDX_PORTABLE_2STEM:
-                self._studio_device(sep, hw)
-            elif hw.accelerator == AcceleratorType.DIRECTML:
-                sep.torch_device = sep.torch_device_dml = hw.torch_device
-            sep.load_model(model_filename=model_filename)
-            out_files = sep.separate(str(audio_info.wav_path))
-        finally:
-            del sep
-            HardwareBackendManager.clear_memory()
 
         for f in out_files or []:
             p = Path(f)

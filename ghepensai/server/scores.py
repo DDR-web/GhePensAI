@@ -15,7 +15,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from ghepensai.hardware import HardwareBackendManager
-from ghepensai.notation.tablature import TUNINGS, fingering, text_tab
+from ghepensai.notation.tablature import TUNINGS, detect_tuning, fingering, text_tab
 from ghepensai.separator.audio_io import SUPPORTED_FORMATS
 from ghepensai.server.jobs import PipelineJobManager
 
@@ -88,10 +88,18 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
     def read_score(score_id: str):
         return json.loads((folder(score_id) / "score.json").read_text(encoding="utf-8"))
 
+    def resolve_tuning_key(score: dict, tuning: str | None) -> str:
+        key = tuning or score.get("tuning") or detect_tuning(score.get("notes", []))
+        if key not in TUNINGS:
+            raise HTTPException(422, "Accordatura non supportata")
+        return key
+
     @app.get("/api/scores/{score_id}")
     def get_score(score_id: str):
         score = read_score(score_id)
         score["has_mix"] = (folder(score_id) / "mix.wav").is_file()
+        if not score.get("tuning"):
+            score["tuning"] = detect_tuning(score.get("notes", []))
         score["tabs"] = {
             key: dict(name=t.name, labels=t.labels, positions=fingering(score["notes"], t))
             for key, t in TUNINGS.items()
@@ -99,41 +107,42 @@ def register_scores(app: FastAPI, jobs: PipelineJobManager) -> None:
         return score
 
     @app.get("/api/scores/{score_id}/tab")
-    def tab(score_id: str, tuning: str = "standard"):
-        if tuning not in TUNINGS:
-            raise HTTPException(422, "Accordatura non supportata")
-        data = text_tab(read_score(score_id), TUNINGS[tuning])
+    def tab(score_id: str, tuning: str | None = None):
+        score = read_score(score_id)
+        key = resolve_tuning_key(score, tuning)
+        data = text_tab(score, TUNINGS[key])
         return PlainTextResponse(
             data,
-            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.txt"'},
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{key}.txt"'},
         )
 
-    def measured_score(score_id: str, tuning: str):
-        if tuning not in TUNINGS:
-            raise HTTPException(422, "Accordatura non supportata")
+    def measured_score(score_id: str, tuning: str | None):
         score = read_score(score_id)
+        key = resolve_tuning_key(score, tuning)
         if not score.get("rhythm"):
             raise HTTPException(409, "Griglia ritmica assente. Ricalcola note e battute.")
-        return score, TUNINGS[tuning]
+        return score, TUNINGS[key], key
 
     @app.get("/api/scores/{score_id}/gp5")
-    def export_gp5(score_id: str, tuning: str = "standard"):
+    def export_gp5(score_id: str, tuning: str | None = None):
         from ghepensai.notation.gp5 import gp5
 
+        score, target, key = measured_score(score_id, tuning)
         return Response(
-            gp5(*measured_score(score_id, tuning)),
+            gp5(score, target),
             media_type="application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.gp5"'},
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{key}.gp5"'},
         )
 
     @app.get("/api/scores/{score_id}/musicxml")
-    def export_musicxml(score_id: str, tuning: str = "standard"):
+    def export_musicxml(score_id: str, tuning: str | None = None):
         from ghepensai.notation.musicxml import musicxml
 
+        score, target, key = measured_score(score_id, tuning)
         return Response(
-            musicxml(*measured_score(score_id, tuning)),
+            musicxml(score, target),
             media_type="application/vnd.recordare.musicxml+xml",
-            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{tuning}.musicxml"'},
+            headers={"Content-Disposition": f'attachment; filename="basso-{score_id[:8]}-{key}.musicxml"'},
         )
 
     @app.get("/api/scores/{score_id}/mix")
@@ -305,6 +314,7 @@ def run_bass(path, title, source, tier, stage, score_id, check, report,
         check()
         rhythm = quantize(performance, fallback.beat_times, fallback.downbeat_times, fallback.engine)
     write_midi(performance, stage / "bass.mid")
+    detected_tuning = detect_tuning(performance.notes)
     summary = dict(
         score_id=score_id,
         title=title,
@@ -312,6 +322,7 @@ def run_bass(path, title, source, tier, stage, score_id, check, report,
         source=source,
         tier_used=tier if source != "bass" else None,
         separation_engine=engine,
+        tuning=detected_tuning,
         duration=performance.duration,
         note_count=len(performance.notes),
         created_at=datetime.now(timezone.utc).isoformat(),

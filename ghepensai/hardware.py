@@ -417,6 +417,12 @@ class HardwareBackendManager:
         return cls._cached_profile
 
     @classmethod
+    def qwen_requires_small_model(cls) -> bool:
+        """Lascia spazio al ForcedAligner e alle attivazioni su GPU NVIDIA piccole."""
+        hw = cls.detect_profile()
+        return hw.accelerator == AcceleratorType.CUDA and hw.vram_gb < 6.0
+
+    @classmethod
     def resolve_tier(cls, requested: Optional[str | PerformanceTier] = None) -> PerformanceTier:
         """Risolve il PerformanceTier effettivo ('studio' | 'portable') da richiesta o profilo."""
         if isinstance(requested, PerformanceTier):
@@ -470,6 +476,16 @@ class HardwareBackendManager:
                         return "cuda" if "float16" in types else "cpu"
                     if _can_load_cublas12():
                         return "cuda"
+                    if sys.platform.startswith("linux") and any(
+                        (Path(root) / "nvidia/cu13/lib/libcublas.so.13").is_file()
+                        for root in sys.path if root
+                    ):
+                        logger.warning(
+                            "Whisper su CPU (int8). CTranslate2 richiede libcublas.so.12 "
+                            "anche con CUDA 13. Esegui %s -m pip install nvidia-cublas-cu12 "
+                            "e riavvia Studio.", sys.executable,
+                        )
+                        return "cpu"
                     logger.warning(
                         "GPU CUDA rilevata da CTranslate2 ma libcublas.so.12 non è caricabile "
                         "-> fallback automatico Whisper su CPU (int8)."

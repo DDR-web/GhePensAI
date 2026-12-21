@@ -66,7 +66,7 @@ export const tips = {
   tier: [
     'Profilo AI',
     'Per scegliere il modello attiva le impostazioni avanzate. Scegli PORTABLE per ridurre l’uso di memoria. Puoi provare STUDIO su un portatile, ma l’analisi può richiedere più tempo.',
-    'Auto sceglie STUDIO su Apple MPS o con almeno 7,5 GB di memoria video ROCm o CUDA. Il profilo cambia i modelli di separazione. Il rilevamento delle note del basso usa la CPU in entrambi i casi.',
+    'Auto sceglie STUDIO su Apple MPS o con almeno 7,5 GiB di memoria video ROCm o CUDA. Con NVIDIA da 4 GB puoi scegliere STUDIO manualmente. Su CUDA sotto 6 GiB Qwen3-ASR usa sempre 0.6B. Il rilevamento delle note del basso usa la CPU in entrambi i casi.',
   ],
   models: [
     'Modelli locali',

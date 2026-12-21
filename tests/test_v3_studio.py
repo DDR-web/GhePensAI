@@ -1501,5 +1501,9 @@ class TestV063AutoUpdater:
             r200 = client.post("/api/system/update-apply")
             assert r200.status_code == 200
             assert r200.json()["new_version"] == "v0.6.4-beta"
+            assert r200.json()["previous_instance"] == client.get("/api/system/info").json()["instance_id"]
+            assert not client.app.state.window_loaded.is_set()
+            assert client.get("/").status_code == 200
+            assert client.app.state.window_loaded.is_set()
             assert restarted == [True]
         jm.shutdown()
